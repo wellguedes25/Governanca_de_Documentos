@@ -3,7 +3,11 @@ import { getData, type DocMapping } from '@/lib/storage';
 import { getPool, loadOracleDb } from '@/lib/oracle';
 import { isDemoConnection } from '@/lib/demo-mock';
 import { clearQueryCache } from '@/lib/cache';
-import { calculateSimilarityPercent, sanitizeAuditOwner, type EditorEngineVersion } from '@/lib/similarity';
+import { calculateSimilarityPercent, type EditorEngineVersion } from '@/lib/similarity';
+import { requireAdmin } from '@/lib/auth-guard';
+import { replaceSimilarityResults, type SimilarityAuditRecord } from '@/lib/similarity-store';
+import { extractClientIp, recordAuditLog } from '@/lib/audit-log';
+import { isFeatureLicensed } from '@/lib/license';
 
 export const dynamic = 'force-dynamic';
 
@@ -24,13 +28,6 @@ interface OracleConnectionHandle {
     binds?: Record<string, string | number | Date | null>,
     options?: Record<string, unknown>
   ) => Promise<{ rows?: unknown[]; resultSet?: OracleResultSet }>;
-  executeMany: (
-    sql: string,
-    binds: Array<Record<string, string | number | Date | null>>,
-    options?: Record<string, unknown>
-  ) => Promise<unknown>;
-  commit: () => Promise<void>;
-  rollback: () => Promise<void>;
   close: () => Promise<void>;
 }
 
@@ -47,6 +44,9 @@ interface ViewRow {
   IDENTIFICADOR_FILTRO: string | null;
   DH_FECHAMENTO: Date;
   CD_PRESTADOR: number | string | null;
+  NM_PRESTADOR: string | null;
+  CD_EMPRESA: number | string | null;
+  NOME_EMPRESA: string | null;
   LEITO: string | null;
   UNIDADE: string | null;
   TEXTO_ATUAL: string | null;
@@ -61,21 +61,6 @@ interface StreamStats {
   inserted: number;
   totalPairs: number;
   critical: number;
-}
-
-function truncateUtf8Bytes(value: unknown, maxBytes: number): string | null {
-  if (value === null || value === undefined) return null;
-  const str = String(value);
-  if (Buffer.byteLength(str, 'utf8') <= maxBytes) return str;
-  let result = '';
-  let byteCount = 0;
-  for (const ch of str) {
-    const chBytes = Buffer.byteLength(ch, 'utf8');
-    if (byteCount + chBytes > maxBytes) break;
-    result += ch;
-    byteCount += chBytes;
-  }
-  return result;
 }
 
 function normalizeMappings(
@@ -243,6 +228,9 @@ function buildDirectPushedSql(
           ECA.DS_IDENTIFICADOR  AS IDENTIFICADOR_FILTRO,
           NVL(PDC.DH_FECHAMENTO, PDC.DH_CRIACAO) AS DH_FECHAMENTO,
           PDC.CD_PRESTADOR      AS CD_PRESTADOR,
+          P.NM_PRESTADOR        AS NM_PRESTADOR,
+          ATE.CD_MULTI_EMPRESA  AS CD_EMPRESA,
+          ME.DS_MULTI_EMPRESA   AS NOME_EMPRESA,
           LEI.DS_RESUMO         AS LEITO,
           UNI.DS_UNID_INT       AS UNIDADE,
           DBMS_LOB.SUBSTR(${lobCol}, 4000, 1) AS TEXTO_ATUAL,
@@ -261,6 +249,10 @@ function buildDirectPushedSql(
           ON ECA.CD_CAMPO = ERC.CD_CAMPO
       INNER JOIN DBAMV.ATENDIME ATE
           ON ATE.CD_ATENDIMENTO = PDC.CD_ATENDIMENTO
+      LEFT JOIN DBAMV.PRESTADOR P
+          ON P.CD_PRESTADOR = PDC.CD_PRESTADOR
+      LEFT JOIN DBAMV.MULTI_EMPRESAS ME
+          ON ME.CD_MULTI_EMPRESA = ATE.CD_MULTI_EMPRESA
       LEFT JOIN DBAMV.LEITO LEI
           ON ATE.CD_LEITO = LEI.CD_LEITO
       LEFT JOIN DBAMV.UNID_INT UNI
@@ -319,6 +311,16 @@ async function fetchRowsStreaming(
 }
 
 export async function POST(req: NextRequest) {
+  const auth = await requireAdmin();
+  if (auth.errorResponse) return auth.errorResponse;
+
+  if (!isFeatureLicensed('similaridade')) {
+    return NextResponse.json(
+      { error: 'O módulo Auditoria de Similaridade não está habilitado na licença ativa.' },
+      { status: 403 }
+    );
+  }
+
   try {
     const body = await req.json().catch(() => ({}));
     const scriptName = body.script || 'similaridade';
@@ -336,7 +338,6 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const owner = sanitizeAuditOwner(body.schemaOwner ?? data.auditSchemaOwner);
     const auditDays = Math.max(1, Math.min(365, Number(body.auditDays ?? data.auditDays ?? 15) || 15));
     const version: EditorEngineVersion = body.version === 'V2' ? 'V2' : 'V3';
     const versionLabel = version === 'V3' ? 'Editor 3.0 (EDITOR)' : 'Editor 2.0 (DBAMV)';
@@ -348,6 +349,7 @@ export async function POST(req: NextRequest) {
       rawMappings,
       rawMappingsAll.length === 0 ? data.auditDocId : undefined
     );
+    const clientIp = extractClientIp(req);
 
     const encoder = new TextEncoder();
     const stream = new ReadableStream({
@@ -364,9 +366,9 @@ export async function POST(req: NextRequest) {
         let conn: OracleConnectionHandle | null = null;
         try {
           const startTime = Date.now();
-          log(`Iniciando Motor Nativo Node.js de Auditoria de Similaridade...`);
+          log(`Iniciando Motor Nativo Node.js de Auditoria de Similaridade (Oracle 100% Read-Only)...`);
           log(
-            `Conexão: ${activeConn.name} | Motor: ${versionLabel} | Schema/Owner: ${owner} | Janela: últimos ${auditDays} dia(s)`
+            `Conexão: ${activeConn.name} | Motor: ${versionLabel} | Janela: últimos ${auditDays} dia(s) | Persistência: Banco Próprio`
           );
 
           if (items.length > 0) {
@@ -410,7 +412,7 @@ export async function POST(req: NextRequest) {
             });
             log(`[SANDBOX] Verificação do algoritmo NLP concluída (par exemplo = ${sampleScore}%).`);
             log(
-              `[SUCCESS] Auditoria Sandbox finalizada! Utilize os filtros acima para consultar os registros demonstrativos em ${owner}.TB_AUDITORIA_SIMILARIDADE.`
+              `[SUCCESS] Auditoria Sandbox finalizada! Utilize os filtros acima para consultar os registros demonstrativos.`
             );
             return;
           }
@@ -427,7 +429,7 @@ export async function POST(req: NextRequest) {
             { p_days: auditDays }
           );
 
-          // Fase 1: Contagem rápida de volumetria no período (sem ler CLOB nem executar LAG)
+          // Fase 1: Contagem rápida de volumetria no período (somente SELECT)
           let totalRaw = 0;
 
           log(`Estimando quantidade de registros no período (${auditDays} dias) — ${versionLabel}...`);
@@ -503,10 +505,8 @@ export async function POST(req: NextRequest) {
             log(`[AVISO] Não foi possível pré-contar volumetria (${countMsg}). Prosseguindo com extração direta...`);
           }
 
-          // Fase 2: Extração com filtros empurrados antes do LAG e streaming via ResultSet (200 em 200)
-          log(`Extraindo textos e pareando evolução anterior via cursor Oracle (${versionLabel})...`);
-          let rows: ViewRow[] = [];
-
+          // Fase 2: Extração somente leitura via ResultSet (200 em 200)
+          log(`Extraindo textos e pareando evolução anterior via cursor Oracle Read-Only (${versionLabel})...`);
           const onExtractBatch = (loadedCount: number) => {
             emitStats({
               stage: 'EXTRACT',
@@ -524,55 +524,13 @@ export async function POST(req: NextRequest) {
             );
           };
 
-          try {
-            rows = await fetchRowsStreaming(
-              oracleConn,
-              buildDirectPushedSql(version, directFilter.clause),
-              directFilter.binds,
-              oracledb.OUT_FORMAT_OBJECT,
-              onExtractBatch
-            );
-          } catch (directErr: unknown) {
-            const directMsg = String((directErr as { message?: string })?.message || directErr);
-            if (!directMsg.includes('ORA-00942')) {
-              throw directErr;
-            }
-
-            log(
-              `[AVISO] Leitura direta nas tabelas base retornou ORA-00942. Consultando view ${owner}.V_AUDITORIA_COPIA_COLA...`
-            );
-            const viewFilter = buildFilterClause(
-              items,
-              'CD_DOCUMENTO',
-              'IDENTIFICADOR_FILTRO',
-              { p_days: auditDays }
-            );
-            const viewSql = `
-              SELECT
-                  CD_ATENDIMENTO,
-                  CD_DOCUMENTO,
-                  DS_DOCUMENTO,
-                  IDENTIFICADOR_FILTRO,
-                  DH_FECHAMENTO,
-                  CD_PRESTADOR,
-                  LEITO,
-                  UNIDADE,
-                  TEXTO_ATUAL,
-                  TEXTO_ANTERIOR
-              FROM ${owner}.V_AUDITORIA_COPIA_COLA
-              WHERE DH_FECHAMENTO >= TRUNC(SYSDATE) - :p_days
-                AND TEXTO_ATUAL IS NOT NULL
-                AND TEXTO_ANTERIOR IS NOT NULL
-                ${viewFilter.clause}
-            `;
-            rows = await fetchRowsStreaming(
-              oracleConn,
-              viewSql,
-              viewFilter.binds,
-              oracledb.OUT_FORMAT_OBJECT,
-              onExtractBatch
-            );
-          }
+          const rows = await fetchRowsStreaming(
+            oracleConn,
+            buildDirectPushedSql(version, directFilter.clause),
+            directFilter.binds,
+            oracledb.OUT_FORMAT_OBJECT,
+            onExtractBatch
+          );
 
           if (rows.length === 0) {
             emitStats({
@@ -592,134 +550,90 @@ export async function POST(req: NextRequest) {
 
           const totalPairs = rows.length;
           log(
-            `Extração concluída: ${totalPairs.toLocaleString('pt-BR')} par(es) pronto(s) para cálculo NLP e gravação em ${owner}.TB_AUDITORIA_SIMILARIDADE.`
+            `Extração concluída: ${totalPairs.toLocaleString('pt-BR')} par(es) pronto(s) para cálculo NLP e gravação no banco da aplicação.`
           );
 
-          // Fase 3: Limpeza da janela reprocessada (alinhada ao mesmo escopo de documento+campo) + Cálculo NLP e Gravação em Lotes de 200
-          const deleteFilter = buildFilterClause(
-            items,
-            'CD_DOCUMENTO',
-            'IDENTIFICADOR_FILTRO',
-            { p_days: auditDays }
-          );
-
-          const insertSql = `
-            INSERT INTO ${owner}.TB_AUDITORIA_SIMILARIDADE (
-                CD_ATENDIMENTO,
-                CD_DOCUMENTO,
-                DS_DOCUMENTO,
-                IDENTIFICADOR_FILTRO,
-                DH_FECHAMENTO,
-                CD_PRESTADOR,
-                LEITO,
-                UNIDADE,
-                GRAU_SIMILARIDADE,
-                DT_PROCESSAMENTO
-            ) VALUES (
-                :CD_ATENDIMENTO,
-                :CD_DOCUMENTO,
-                :DS_DOCUMENTO,
-                :IDENTIFICADOR_FILTRO,
-                :DH_FECHAMENTO,
-                :CD_PRESTADOR,
-                :LEITO,
-                :UNIDADE,
-                :GRAU_SIMILARIDADE,
-                SYSDATE
-            )
-          `;
-
+          // Fase 3: Cálculo NLP e persistência exclusivamente no banco próprio da aplicação
           let criticalCount = 0;
-          let insertedCount = 0;
           const CHUNK_SIZE = 200;
-          const insertBindDefs = {
-            CD_ATENDIMENTO: { type: oracledb.NUMBER },
-            CD_DOCUMENTO: { type: oracledb.NUMBER },
-            DS_DOCUMENTO: { type: oracledb.STRING, maxSize: 150 },
-            IDENTIFICADOR_FILTRO: { type: oracledb.STRING, maxSize: 150 },
-            DH_FECHAMENTO: { type: oracledb.DATE },
-            CD_PRESTADOR: { type: oracledb.NUMBER },
-            LEITO: { type: oracledb.STRING, maxSize: 60 },
-            UNIDADE: { type: oracledb.STRING, maxSize: 120 },
-            GRAU_SIMILARIDADE: { type: oracledb.NUMBER },
-          };
+          const recordsToSave: SimilarityAuditRecord[] = [];
 
-          try {
-            await oracleConn.execute(
-              `DELETE FROM ${owner}.TB_AUDITORIA_SIMILARIDADE
-                WHERE DH_FECHAMENTO >= TRUNC(SYSDATE) - :p_days ${deleteFilter.clause}`,
-              deleteFilter.binds,
-              { autoCommit: false }
+          for (let offset = 0; offset < totalPairs; offset += CHUNK_SIZE) {
+            const rawSlice = rows.slice(offset, offset + CHUNK_SIZE);
+            for (const row of rawSlice) {
+              const score = calculateSimilarityPercent(
+                String(row.TEXTO_ATUAL ?? ''),
+                String(row.TEXTO_ANTERIOR ?? '')
+              );
+              if (score >= 80) criticalCount++;
+              const rawDate = row.DH_FECHAMENTO;
+              const dhFechamento =
+                rawDate instanceof Date ? rawDate : rawDate ? new Date(rawDate) : new Date();
+              recordsToSave.push({
+                connectionId: activeConn.id,
+                engine: version,
+                cdAtendimento: Number(row.CD_ATENDIMENTO),
+                cdDocumento: Number(row.CD_DOCUMENTO),
+                dsDocumento: row.DS_DOCUMENTO ? String(row.DS_DOCUMENTO).slice(0, 150) : null,
+                identificadorFiltro: String(row.IDENTIFICADOR_FILTRO || '').slice(0, 150),
+                dhFechamento,
+                cdPrestador:
+                  row.CD_PRESTADOR !== null && row.CD_PRESTADOR !== undefined
+                    ? Number(row.CD_PRESTADOR)
+                    : null,
+                nmPrestador: row.NM_PRESTADOR ? String(row.NM_PRESTADOR).slice(0, 150) : null,
+                cdEmpresa:
+                  row.CD_EMPRESA !== null && row.CD_EMPRESA !== undefined
+                    ? Number(row.CD_EMPRESA)
+                    : null,
+                nmEmpresa: row.NOME_EMPRESA ? String(row.NOME_EMPRESA).slice(0, 150) : null,
+                leito: row.LEITO ? String(row.LEITO).slice(0, 60) : null,
+                unidade: row.UNIDADE ? String(row.UNIDADE).slice(0, 120) : null,
+                grauSimilaridade: score,
+              });
+            }
+
+            const processedCount = recordsToSave.length;
+            const pct = Math.round((processedCount / totalPairs) * 100);
+            emitStats({
+              stage: 'LOAD',
+              totalRaw,
+              loaded: totalPairs,
+              scored: processedCount,
+              inserted: processedCount,
+              totalPairs,
+              critical: criticalCount,
+            });
+            log(
+              `[PROGRESS] Calculando NLP: ${processedCount.toLocaleString('pt-BR')} / ${totalPairs.toLocaleString('pt-BR')} pares (${pct}%) — Críticos >= 80%: ${criticalCount}`
             );
-
-            for (let offset = 0; offset < totalPairs; offset += CHUNK_SIZE) {
-              const rawSlice = rows.slice(offset, offset + CHUNK_SIZE);
-              const scoredSlice = rawSlice.map((row) => {
-                const score = calculateSimilarityPercent(
-                  String(row.TEXTO_ATUAL ?? ''),
-                  String(row.TEXTO_ANTERIOR ?? '')
-                );
-                if (score >= 80) criticalCount++;
-                const rawDate = row.DH_FECHAMENTO;
-                const dhFechamento =
-                  rawDate instanceof Date ? rawDate : rawDate ? new Date(rawDate) : null;
-                return {
-                  CD_ATENDIMENTO: Number(row.CD_ATENDIMENTO),
-                  CD_DOCUMENTO: Number(row.CD_DOCUMENTO),
-                  DS_DOCUMENTO: truncateUtf8Bytes(row.DS_DOCUMENTO, 150),
-                  IDENTIFICADOR_FILTRO: truncateUtf8Bytes(row.IDENTIFICADOR_FILTRO, 150),
-                  DH_FECHAMENTO: dhFechamento,
-                  CD_PRESTADOR:
-                    row.CD_PRESTADOR !== null && row.CD_PRESTADOR !== undefined
-                      ? Number(row.CD_PRESTADOR)
-                      : null,
-                  LEITO: truncateUtf8Bytes(row.LEITO, 60),
-                  UNIDADE: truncateUtf8Bytes(row.UNIDADE, 120),
-                  GRAU_SIMILARIDADE: score,
-                };
-              });
-
-              await oracleConn.executeMany(insertSql, scoredSlice, {
-                autoCommit: false,
-                bindDefs: insertBindDefs,
-              });
-              insertedCount += scoredSlice.length;
-              const pct = Math.round((insertedCount / totalPairs) * 100);
-
-              emitStats({
-                stage: 'LOAD',
-                totalRaw,
-                loaded: totalPairs,
-                scored: insertedCount,
-                inserted: insertedCount,
-                totalPairs,
-                critical: criticalCount,
-              });
-              log(
-                `[PROGRESS] Processando e gravando lote: ${insertedCount.toLocaleString('pt-BR')} / ${totalPairs.toLocaleString('pt-BR')} pares (${pct}%) — Críticos >= 80%: ${criticalCount}`
-              );
-            }
-
-            await oracleConn.commit();
-            clearQueryCache();
-          } catch (writeErr: unknown) {
-            try {
-              await oracleConn.rollback();
-            } catch {
-              // ignore rollback errors
-            }
-            const writeMsg = String((writeErr as { message?: string })?.message || writeErr);
-            if (writeMsg.includes('ORA-00942')) {
-              log(
-                `[ERRO] Tabela ${owner}.TB_AUDITORIA_SIMILARIDADE não existe ou não está acessível ao usuário Oracle conectado.`
-              );
-              log(
-                `[DICA] Clique em "Script DDL" para copiar os comandos de criação no schema ${owner} ou ajuste o Schema/Owner em Configurações > Parâmetros.`
-              );
-              return;
-            }
-            throw writeErr;
           }
+
+          const insertedCount = await replaceSimilarityResults({
+            connectionId: activeConn.id,
+            engine: version,
+            auditDays,
+            items: items.map((i) => ({ docId: i.docId, fieldIds: i.fieldIds })),
+            records: recordsToSave,
+          });
+          clearQueryCache();
+
+          await recordAuditLog({
+            userId: auth.session.userId,
+            username: auth.session.username,
+            role: auth.session.role,
+            ipAddress: clientIp,
+            action: 'RUN_SIMILARITY',
+            resourceType: 'SIMILARIDADE',
+            resourceRef: `CONN:${activeConn.id}|MOTOR:${version}|DOCS:${docIds.join(',') || 'ALL'}`,
+            metadata: {
+              auditDays,
+              totalRaw,
+              totalPairs,
+              insertedCount,
+              criticalCount,
+            },
+          });
 
           emitStats({
             stage: 'DONE',
@@ -732,7 +646,7 @@ export async function POST(req: NextRequest) {
           });
           const elapsedSec = ((Date.now() - startTime) / 1000).toFixed(2);
           log(
-            `[SUCCESS] Auditoria concluída em ${elapsedSec}s! ${insertedCount.toLocaleString('pt-BR')} registros gravados em ${owner}.TB_AUDITORIA_SIMILARIDADE (${criticalCount} críticos >= 80%).`
+            `[SUCCESS] Auditoria concluída em ${elapsedSec}s! ${insertedCount.toLocaleString('pt-BR')} registros salvos no banco da aplicação (${criticalCount} críticos >= 80%) — Oracle MV 100% Read-Only.`
           );
         } catch (err: unknown) {
           const message = err instanceof Error ? err.message : String(err);

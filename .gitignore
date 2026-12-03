@@ -54,6 +54,9 @@ ENV/
 data/*.json
 data/*.json.bak
 data/*.bak
+data/*.ndjson
+data/.encryption_key
+data/license.key
 !data/.gitkeep
 
 # scratch

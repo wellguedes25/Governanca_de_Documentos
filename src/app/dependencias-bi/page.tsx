@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useState, useEffect, useMemo, useRef } from 'react';
-import * as XLSX from 'xlsx';
+import { exportWorkbookToXlsx, readSpreadsheetFile } from '@/lib/excel';
 import toast, { Toaster } from 'react-hot-toast';
 import {
   BarChart3, Plus, Search, Download, Upload, FileText, Gauge,
@@ -223,13 +223,11 @@ export default function DependenciasBiPage() {
   };
 
   // Exportação Excel (2 Abas)
-  const handleExportExcel = () => {
+  const handleExportExcel = async () => {
     if (artifacts.length === 0) {
       toast.error('Nenhum vínculo cadastrado para exportar.');
       return;
     }
-
-    const wb = XLSX.utils.book_new();
 
     const artifactsRows = filteredArtifacts.map(a => ({
       ID: a.id,
@@ -245,7 +243,7 @@ export default function DependenciasBiPage() {
       Qtd_Documentos: a.documentosVinculados.length,
     }));
 
-    const matrixRows: any[] = [];
+    const matrixRows: Record<string, unknown>[] = [];
     filteredArtifacts.forEach(a => {
       (a.documentosVinculados || []).forEach(d => {
         matrixRows.push({
@@ -266,11 +264,19 @@ export default function DependenciasBiPage() {
       });
     });
 
-    XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(artifactsRows), 'Artefatos_BI');
-    XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(matrixRows), 'Matriz_Documentos_Campos');
-
-    XLSX.writeFile(wb, `Goverdoc_Dependencias_BI_${new Date().toISOString().slice(0, 10)}.xlsx`);
-    toast.success('Planilha de Dependências BI exportada!');
+    try {
+      await exportWorkbookToXlsx(
+        `Goverdoc_Dependencias_BI_${new Date().toISOString().slice(0, 10)}.xlsx`,
+        [
+          { name: 'Artefatos_BI', rows: artifactsRows },
+          { name: 'Matriz_Documentos_Campos', rows: matrixRows },
+        ]
+      );
+      toast.success('Planilha de Dependências BI exportada!');
+    } catch (err) {
+      console.error('Erro ao exportar planilha BI:', err);
+      toast.error('Falha ao gerar arquivo Excel.');
+    }
   };
 
   // Importação Excel
@@ -279,14 +285,10 @@ export default function DependenciasBiPage() {
     if (!file) return;
 
     try {
-      const buffer = await file.arrayBuffer();
-      const wb = XLSX.read(buffer, { type: 'array' });
-
-      // Prioriza aba Matriz_Documentos_Campos ou primeira aba disponível
-      const sheetName = wb.SheetNames.includes('Matriz_Documentos_Campos')
-        ? 'Matriz_Documentos_Campos'
-        : wb.SheetNames[0];
-      const rows = XLSX.utils.sheet_to_json<Record<string, any>>(wb.Sheets[sheetName]);
+      const sheets = await readSpreadsheetFile(file);
+      const targetSheet =
+        sheets.find((s) => s.sheetName === 'Matriz_Documentos_Campos') || sheets[0];
+      const rows = (targetSheet?.rows || []) as Record<string, any>[];
 
       if (!rows || rows.length === 0) {
         toast.error('A planilha está vazia.');
@@ -389,7 +391,7 @@ export default function DependenciasBiPage() {
       <input
         ref={fileInputRef}
         type="file"
-        accept=".xlsx,.xls,.csv"
+        accept=".xlsx,.csv"
         onChange={handleImportExcel}
         className="hidden"
       />

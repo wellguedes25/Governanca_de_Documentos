@@ -1,27 +1,91 @@
 services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: goverdoc-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-goverdoc}
+      POSTGRES_USER: ${POSTGRES_USER:-goverdoc}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-goverdoc_change_me}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-goverdoc} -d ${POSTGRES_DB:-goverdoc}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+
   goverdoc-pro:
     build:
       context: .
       dockerfile: Dockerfile
+      args:
+        INSTALL_ORACLE_INSTANT_CLIENT: ${INSTALL_ORACLE_INSTANT_CLIENT:-false}
     container_name: goverdoc-pro
     restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
     ports:
       - "3000:3000"
     environment:
       NODE_ENV: production
-      # Gere com: openssl rand -hex 32 (64 caracteres hexadecimais)
-      ENCRYPTION_KEY: ${ENCRYPTION_KEY:-}
-      # Senha inicial do usuário 'admin' quando data/users.json ainda não existir
-      DEFAULT_ADMIN_PASSWORD: ${DEFAULT_ADMIN_PASSWORD:-admin123}
-      # Caminho do Oracle Instant Client dentro do container
-      ORACLE_CLIENT_PATH: /opt/oracle/instantclient
-      LD_LIBRARY_PATH: /opt/oracle/instantclient
+      # Banco próprio da aplicação (PostgreSQL 16 ou instância corporativa externa do hospital)
+      DATABASE_URL: ${DATABASE_URL:-postgresql://${POSTGRES_USER:-goverdoc}:${POSTGRES_PASSWORD:-goverdoc_change_me}@postgres:5432/${POSTGRES_DB:-goverdoc}}
+      # Obrigatória em produção. Gere com: openssl rand -hex 32
+      ENCRYPTION_KEY: ${ENCRYPTION_KEY:?Defina ENCRYPTION_KEY no arquivo .env}
+      # Opcional: segredo dedicado para assinatura HMAC de sessão (usa ENCRYPTION_KEY se omitido)
+      SESSION_SECRET: ${SESSION_SECRET:-}
+      # Opcional: senha inicial do usuário 'admin' quando app_users ainda estiver vazia
+      DEFAULT_ADMIN_PASSWORD: ${DEFAULT_ADMIN_PASSWORD:-}
+      # Desabilita acesso Sandbox em produção por padrão
+      ENABLE_DEMO_MODE: ${ENABLE_DEMO_MODE:-false}
+      # Timeout de inatividade no navegador (minutos) para estações hospitalares compartilhadas
+      NEXT_PUBLIC_IDLE_TIMEOUT_MINUTES: ${NEXT_PUBLIC_IDLE_TIMEOUT_MINUTES:-20}
+      # Identidade Corporativa OIDC / Entra ID (opcional)
+      OIDC_ENABLED: ${OIDC_ENABLED:-false}
+      OIDC_PROVIDER_NAME: ${OIDC_PROVIDER_NAME:-SSO Corporativo}
+      OIDC_ISSUER_URL: ${OIDC_ISSUER_URL:-}
+      OIDC_CLIENT_ID: ${OIDC_CLIENT_ID:-}
+      OIDC_CLIENT_SECRET: ${OIDC_CLIENT_SECRET:-}
+      OIDC_REDIRECT_URI: ${OIDC_REDIRECT_URI:-}
+      OIDC_SCOPES: ${OIDC_SCOPES:-openid profile email}
+      OIDC_GROUPS_CLAIM: ${OIDC_GROUPS_CLAIM:-groups}
+      OIDC_FETCH_USERINFO: ${OIDC_FETCH_USERINFO:-false}
+      NEXT_PUBLIC_APP_URL: ${NEXT_PUBLIC_APP_URL:-}
+      # Identidade Corporativa Active Directory / LDAPS (opcional)
+      LDAP_ENABLED: ${LDAP_ENABLED:-false}
+      LDAP_URL: ${LDAP_URL:-}
+      LDAP_BASE_DN: ${LDAP_BASE_DN:-}
+      LDAP_BIND_DN: ${LDAP_BIND_DN:-}
+      LDAP_BIND_PASSWORD: ${LDAP_BIND_PASSWORD:-}
+      LDAP_USER_FILTER: ${LDAP_USER_FILTER:-(&(objectClass=user)(sAMAccountName={{username}}))}
+      LDAP_TLS_REJECT_UNAUTHORIZED: ${LDAP_TLS_REJECT_UNAUTHORIZED:-true}
+      LDAP_ALLOW_INSECURE: ${LDAP_ALLOW_INSECURE:-false}
+      # Mapeamento de grupos corporativos para RBAC
+      SSO_GROUP_ADMIN: ${SSO_GROUP_ADMIN:-}
+      SSO_GROUP_AUDITOR_LGPD: ${SSO_GROUP_AUDITOR_LGPD:-}
+      SSO_GROUP_ANALISTA: ${SSO_GROUP_ANALISTA:-}
+      SSO_DEFAULT_ROLE: ${SSO_DEFAULT_ROLE:-VISUALIZADOR}
+      # Licenciamento offline Ed25519 (opcional em build local)
+      LICENSE_ENFORCEMENT: ${LICENSE_ENFORCEMENT:-permissive}
+      GOVERDOC_LICENSE_PUBLIC_KEY: ${GOVERDOC_LICENSE_PUBLIC_KEY:-}
+      GOVERDOC_LICENSE_PUBLIC_KEY_PATH: ${GOVERDOC_LICENSE_PUBLIC_KEY_PATH:-}
+      GOVERDOC_LICENSE: ${GOVERDOC_LICENSE:-}
+      GOVERDOC_LICENSE_PATH: ${GOVERDOC_LICENSE_PATH:-/app/data/license.key}
+      # Thin Mode é padrão (node-oracledb v6). Ative Thick Mode apenas para Oracle 11g legado
+      ORACLE_THICK_MODE: ${ORACLE_THICK_MODE:-false}
+      ORACLE_CLIENT_PATH: ${ORACLE_CLIENT_PATH:-}
     volumes:
-      # Persistência local de conexões criptografadas, usuários, migrações e dependências BI
+      # Persistência auxiliar (migração automática de JSONs legados e chave local se aplicável)
       - ./data:/app/data
     healthcheck:
-      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:3000/api/auth/connect"]
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:3000/api/health"]
       interval: 30s
       timeout: 10s
       retries: 3
       start_period: 25s
+
+volumes:
+  pgdata:

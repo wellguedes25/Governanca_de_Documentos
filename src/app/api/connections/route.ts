@@ -3,6 +3,9 @@ import { getData, saveData, DbConnection } from '@/lib/storage';
 import { clearQueryCache } from '@/lib/cache';
 import { resetOraclePool } from '@/lib/oracle';
 import { sanitizeAuditOwner } from '@/lib/similarity';
+import { requireAuth, requireAdmin } from '@/lib/auth-guard';
+import { extractClientIp, recordAuditLog } from '@/lib/audit-log';
+import { checkHospitalLimit } from '@/lib/license';
 export const dynamic = 'force-dynamic';
 
 function maskConnectionPasswords(data: Awaited<ReturnType<typeof getData>>) {
@@ -18,11 +21,17 @@ function maskConnectionPasswords(data: Awaited<ReturnType<typeof getData>>) {
 }
 
 export async function GET() {
+  const auth = await requireAuth();
+  if (auth.errorResponse) return auth.errorResponse;
+
   const data = await getData();
   return NextResponse.json(maskConnectionPasswords(data));
 }
 
 export async function POST(request: Request) {
+  const auth = await requireAdmin();
+  if (auth.errorResponse) return auth.errorResponse;
+
   const body = await request.json();
   const data = await getData();
 
@@ -200,7 +209,21 @@ export async function POST(request: Request) {
     }
     clearQueryCache();
   } else if (body.type === 'SAVE_HOSPITALS_MAPPING') {
-    data.hospitalsMapping = body.hospitalsMapping;
+    const nextMappings = Array.isArray(body.hospitalsMapping) ? body.hospitalsMapping : [];
+    const activeCount = nextMappings.filter((h: { ativo?: boolean }) => Boolean(h?.ativo)).length;
+    const limitCheck = checkHospitalLimit(activeCount);
+    if (!limitCheck.allowed) {
+      return NextResponse.json(
+        {
+          error:
+            limitCheck.maxHospitals > 0
+              ? `Limite de ${limitCheck.maxHospitals} unidade(s) hospitalar(es) ativa(s) excedido pela licença vigente.`
+              : 'Licença expirada ou inválida. Não é possível alterar unidades hospitalares.',
+        },
+        { status: 403 }
+      );
+    }
+    data.hospitalsMapping = nextMappings;
     clearQueryCache();
   }
 
@@ -212,5 +235,14 @@ export async function POST(request: Request) {
   }
 
   await saveData(data);
+  await recordAuditLog({
+    userId: auth.session.userId,
+    username: auth.session.username,
+    role: auth.session.role,
+    ipAddress: extractClientIp(request),
+    action: 'CONFIG_CHANGE',
+    resourceType: 'CONNECTION_CONFIG',
+    resourceRef: String(body.type || 'CONFIG_UPDATE'),
+  });
   return NextResponse.json(maskConnectionPasswords(data));
 }

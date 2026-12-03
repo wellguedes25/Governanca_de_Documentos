@@ -47,7 +47,7 @@ import {
 } from 'recharts';
 
 import { DocMapping } from '@/lib/storage';
-import * as XLSX from 'xlsx';
+import { exportWorkbookToXlsx } from '@/lib/excel';
 import toast, { Toaster } from 'react-hot-toast';
 import { useUI } from '@/context/UIContext';
 import { useRouter } from 'next/navigation';
@@ -152,10 +152,11 @@ export default function SimilaridadePage() {
   const [currentPage, setCurrentPage] = useState(1);
   const pageSize = 15;
 
-  // Estado para Modal de Comparação
+  // Estado para Modal de Comparação (Privacy-by-Default: apenas memória volátil)
   const [comparingDoc, setComparingDoc] = useState<SimilarityRow | null>(null);
   const [comparisonTexts, setComparisonTexts] = useState<ComparisonTextsState | null>(null);
   const [compLoading, setCompLoading] = useState(false);
+  const [revealReason, setRevealReason] = useState('');
 
   // Efeito interativo do gráfico e filtros avançados
   const [filterAtendimento, setFilterAtendimento] = useState('');
@@ -292,7 +293,7 @@ export default function SimilaridadePage() {
     }
   }
 
-  const handleExportExcel = () => {
+  const handleExportExcel = async () => {
     if (!filteredData || filteredData.length === 0) {
       toast.error('Nenhum dado para exportar.');
       return;
@@ -325,11 +326,25 @@ export default function SimilaridadePage() {
       };
     });
 
-    const worksheet = XLSX.utils.json_to_sheet(exportRows);
-    const workbook = XLSX.utils.book_new();
-    XLSX.utils.book_append_sheet(workbook, worksheet, 'Auditoria_Similaridade');
-    XLSX.writeFile(workbook, `Goverdoc_Similaridade_${new Date().toISOString().slice(0, 10)}.xlsx`);
-    toast.success('Relatório Excel exportado com sucesso!');
+    try {
+      await exportWorkbookToXlsx(
+        `Goverdoc_Similaridade_${new Date().toISOString().slice(0, 10)}.xlsx`,
+        [{ name: 'Auditoria_Similaridade', rows: exportRows }]
+      );
+      void fetch('/api/audit-logs', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'EXPORT_EXCEL',
+          resourceType: 'SIMILARIDADE',
+          resourceRef: `DOC:${filters.documento || 'ALL'}|ROWS:${exportRows.length}`,
+        }),
+      });
+      toast.success('Relatório Excel exportado com sucesso!');
+    } catch (err) {
+      console.error('Erro ao exportar planilha de similaridade:', err);
+      toast.error('Falha ao gerar arquivo Excel.');
+    }
   };
 
   const handleRunAuditScript = async () => {
@@ -507,7 +522,7 @@ export default function SimilaridadePage() {
     }
   }
 
-  async function fetchComparison(doc: SimilarityRow) {
+  async function fetchComparison(doc: SimilarityRow, reasonText?: string) {
     setCompLoading(true);
     setComparisonTexts(null);
     try {
@@ -525,20 +540,13 @@ export default function SimilaridadePage() {
         }
       }
 
-      const compareKey = `similaridade_compare_${activeEngine}_${cdAtendimento}_${docId}_${fieldId}_${dataHoraIso || ''}`;
-      const cachedComparison = getCached<ComparisonTextsState>(compareKey);
-      if (cachedComparison) {
-        setComparisonTexts(cachedComparison);
-        setCompLoading(false);
-        return;
-      }
-
       const res = await fetch('/api/oracle/execute', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           query: 'SIMILARITY_COMPARE',
           version: docVersion || 'V3',
+          reason: reasonText?.trim() || undefined,
           params: {
             CD_ATENDIMENTO: cdAtendimento,
             CD_DOCUMENTO: docId,
@@ -565,7 +573,6 @@ export default function SimilaridadePage() {
           regAnterior: getVal(result.rows[0], 'CD_REGISTRO_ANTERIOR')
         };
         setComparisonTexts(payload);
-        setCached(compareKey, payload);
       }
     } catch (err) {
       console.error('Erro ao buscar comparação:', err);
@@ -969,24 +976,16 @@ export default function SimilaridadePage() {
           )}
         </div>
 
-        {/* Erro explícito de consulta Oracle (ex.: ORA-00942 Tabela/View ausente) */}
+        {/* Erro explícito de consulta de auditoria */}
         {searchError && (
           <div className="tone-warning flex flex-col justify-between gap-3 rounded-2xl border px-5 py-4 text-xs sm:flex-row sm:items-center">
             <div className="flex items-start gap-3">
               <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
               <div>
-                <p className="font-bold">Falha ao consultar tabela de resultados ({auditSchemaOwner}.TB_AUDITORIA_SIMILARIDADE)</p>
+                <p className="font-bold">Falha ao consultar resultados da auditoria de similaridade</p>
                 <p className="mt-0.5 opacity-90">{searchError}</p>
               </div>
             </div>
-            <button
-              type="button"
-              onClick={() => setDdlModalOpen(true)}
-              className="sylva-lime-btn inline-flex shrink-0 cursor-pointer items-center gap-1.5 rounded-full px-4 py-2 text-xs font-bold"
-            >
-              <Database size={14} />
-              <span>Abrir Script DDL ({auditSchemaOwner})</span>
-            </button>
           </div>
         )}
 
@@ -1420,10 +1419,11 @@ export default function SimilaridadePage() {
                               <button
                                 onClick={() => {
                                   setComparingDoc(row);
-                                  fetchComparison(row);
+                                  setComparisonTexts(null);
+                                  setRevealReason('');
                                 }}
                                 className="w-9 h-9 inline-flex items-center justify-center sylva-pill text-[var(--foreground)] hover:bg-[var(--lime)] hover:text-[var(--lime-ink)] rounded-xl transition-all cursor-pointer group/btn-audit shadow-xs"
-                                title="Audit NLP Lado a Lado"
+                                title="Audit NLP Lado a Lado (Privacy-by-Default)"
                               >
                                 <Split size={17} className="group-hover/btn-audit:rotate-12 transition-transform" />
                               </button>
@@ -1545,6 +1545,49 @@ export default function SimilaridadePage() {
                 </button>
               </header>
 
+              {!comparisonTexts && !compLoading ? (
+                <div className="flex-1 flex flex-col items-center justify-center p-8 text-center bg-[var(--canvas-bg)]">
+                  <div className="max-w-md w-full sylva-card border border-[var(--border)] rounded-2xl p-6 space-y-4">
+                    <div className="w-12 h-12 mx-auto rounded-2xl bg-[var(--lime)]/15 text-[var(--lime-dark)] dark:text-[var(--lime)] border border-[var(--lime)]/30 flex items-center justify-center">
+                      <ShieldCheck size={24} />
+                    </div>
+                    <div className="space-y-1.5">
+                      <h3 className="text-base font-bold text-[var(--foreground)]">
+                        Proteção LGPD — Conteúdo Clínico Oculto
+                      </h3>
+                      <p className="text-xs text-[var(--foreground-secondary)] leading-relaxed">
+                        Por padrão, os textos clínicos do atendimento{' '}
+                        <strong className="text-[var(--foreground)]">
+                          {getVal(comparingDoc, 'ATENDIMENTO')}
+                        </strong>{' '}
+                        não são carregados nem armazenados no navegador. A revelação do conteúdo será registrada na{' '}
+                        <strong className="text-[var(--foreground)]">Trilha de Auditoria LGPD</strong>.
+                      </p>
+                    </div>
+                    <div className="text-left space-y-1.5">
+                      <label className="block text-[11px] font-semibold uppercase tracking-wider text-[var(--muted)]">
+                        Motivo / Justificativa da Auditoria (opcional)
+                      </label>
+                      <input
+                        type="text"
+                        value={revealReason}
+                        onChange={(e) => setRevealReason(e.target.value)}
+                        placeholder="Ex.: Auditoria de qualidade assistencial / Revisão cópia e cola"
+                        maxLength={300}
+                        className="w-full h-9 px-3 rounded-xl bg-[var(--card-subtle)] border border-[var(--border)] text-xs text-[var(--foreground)]"
+                      />
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => fetchComparison(comparingDoc, revealReason)}
+                      className="w-full py-2.5 px-4 rounded-xl bg-[var(--lime)] text-[var(--lime-ink)] font-bold text-xs flex items-center justify-center gap-2 cursor-pointer hover:brightness-105 transition-all"
+                    >
+                      <ScanEye size={15} />
+                      <span>Revelar texto clínico (ação auditada LGPD)</span>
+                    </button>
+                  </div>
+                </div>
+              ) : (
               <div className="flex-1 overflow-hidden flex flex-col md:flex-row divide-y md:divide-y-0 md:divide-x divide-[var(--border-subtle)] relative">
                 {/* Texto Anterior */}
                 <div className="flex-1 flex flex-col h-1/2 md:h-full bg-[var(--canvas-bg)]">
@@ -1635,6 +1678,7 @@ export default function SimilaridadePage() {
                   </div>
                 </div>
               </div>
+              )}
 
               <footer className="px-6 py-4 bg-[var(--dock-bg)] border-t border-[var(--border-subtle)] flex items-center justify-between">
                 <div className="flex items-center gap-6">

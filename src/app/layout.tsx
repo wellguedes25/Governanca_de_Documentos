@@ -1,19 +1,8 @@
 import type { Metadata } from "next";
-import { Inter, Manrope } from "next/font/google";
 import "./globals.css";
 
 import { UIProvider } from "@/context/UIContext";
 import LayoutContent from "@/components/LayoutContent";
-
-const inter = Inter({
-  variable: "--font-inter",
-  subsets: ["latin"],
-});
-
-const manrope = Manrope({
-  variable: "--font-manrope",
-  subsets: ["latin"],
-});
 
 export const metadata: Metadata = {
   title: "Goverdoc Pro — Governança Clínica",
@@ -31,7 +20,7 @@ export default function RootLayout({
   return (
     <html lang="pt-BR" data-theme="dark" className="dark" suppressHydrationWarning>
       <body
-        className={`${inter.variable} ${manrope.variable} antialiased`}
+        className="antialiased"
         suppressHydrationWarning
       >
         <UIProvider>

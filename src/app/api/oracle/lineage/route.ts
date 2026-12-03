@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { getData } from '@/lib/storage';
 import { executeQuery } from '@/lib/oracle';
+import { requireAuth } from '@/lib/auth-guard';
 import {
   chunkArray,
   computeClusters,
@@ -112,6 +113,9 @@ function parseVersionParam(raw: string | null): LineageEngine {
 }
 
 export async function GET(request: Request) {
+  const auth = await requireAuth();
+  if (auth.errorResponse) return auth.errorResponse;
+
   const { searchParams } = new URL(request.url);
   const rootDocId = searchParams.get('rootDocId');
   const engine = parseVersionParam(searchParams.get('version'));

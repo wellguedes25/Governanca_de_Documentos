@@ -2,7 +2,7 @@
 
 Plataforma corporativa de **Governança, Auditoria e Observabilidade de Documentos Clínicos** para hospitais que operam os prontuários eletrônicos **MV Editor 2.0 (Flex / `DBAMV`)** e **MV Editor 3.0 (HTML5 / `EDITOR`)**.
 
-Projetada com execução **100% Read-Only** nas tabelas clínicas do MV (com gravação opcional e restrita a `ADMIN` apenas na tabela auxiliar `<OWNER>.TB_AUDITORIA_SIMILARIDADE` quando o módulo de Similaridade é ativado), criptografia **AES-256** para credenciais e instalação simplificada em 1 comando via **Docker** (já com Oracle Instant Client embutido) ou Node.js.
+Projetada com execução **100% Read-Only (somente `SELECT`)** no banco Oracle do MV (`DBAMV` e `EDITOR`), persistência própria em **PostgreSQL 16 + Drizzle ORM** (incluindo resultados de Similaridade e trilha imutável de Auditoria LGPD em `/auditoria-lgpd`), **SSO corporativo (OIDC / Entra ID + Active Directory LDAPS)** com **RBAC granular** (`ADMIN`, `AUDITOR_LGPD`, `ANALISTA`, `VISUALIZADOR`), **2FA TOTP** para contas locais, criptografia **AES-256-GCM**, Privacy-by-Default no frontend, defense-in-depth em todas as rotas de API, rate limiting e instalação simplificada via **Docker** com **node-oracledb v6+ Thin Mode**.
 
 ---
 
@@ -14,7 +14,7 @@ Peça ao DBA para executar o script de privilégios mínimos em `SYS` / `SYSTEM`
 
 ### 2. Subir a Aplicação em 1 Comando
 
-**Linux (Docker + Instant Client pré-instalado):**
+**Linux (Docker — Thin Mode padrão, Instant Client opcional):**
 ```bash
 chmod +x scripts/deploy-linux.sh
 ./scripts/deploy-linux.sh
@@ -25,7 +25,7 @@ chmod +x scripts/deploy-linux.sh
 .\scripts\deploy-windows.ps1
 ```
 
-Após subir, acesse **`http://localhost:3000`**, autentique-se com `admin` (senha configurada em `DEFAULT_ADMIN_PASSWORD` no `.env`) ou explore primeiro no **Modo Demonstração (Sandbox)**.
+Após subir, acesse **`http://localhost:3000`**, autentique-se com `admin` (usando a senha configurada em `DEFAULT_ADMIN_PASSWORD` no `.env` ou a senha temporária exibida no log inicial) e altere a senha no primeiro acesso. Em ambientes de homologação (`ENABLE_DEMO_MODE=true`), também é possível explorar o **Modo Demonstração (Sandbox)**.
 
 ---
 
@@ -37,7 +37,8 @@ Após subir, acesse **`http://localhost:3000`**, autentique-se com `admin` (senh
 - **Migração Flex → HTML5 (`/migracao`)**: Quadro Kanban, backlog priorizado por uso real e comparador estrutural V2 × V3.
 - **Grafo de Linhagem & Dependências (`/linhagem`)**: Visão híbrida (**Fluxo em Colunas** + **Mapa em Rede Cytoscape/ELK**) rastreando dependências SQL e alertas de vínculos quebrados antes de alterações em produção.
 - **Unidades Hospitalares (`/hospitais`)**: Indicadores, SLA de assinatura e detalhamento por `CD_MULTI_EMPRESA`.
-- **Auditoria de Similaridade (`/similaridade`)**: Motor nativo Node.js (Gestalt / Ratcliff-Obershelp) com telemetria em tempo real, mapeamentos Oracle por motor (`V3`/`V2`), gerador de Script DDL com schema configurável e comparação lado a lado (*diff*) de cópia e cola em evoluções clínicas.
+- **Auditoria de Similaridade (`/similaridade`)**: Motor nativo Node.js (Gestalt / Ratcliff-Obershelp) com telemetria em tempo real, mapeamentos Oracle por motor (`V3`/`V2`), persistência dos scores no PostgreSQL próprio da aplicação (zero gravação no Oracle MV) e comparação lado a lado (*diff*) sob **Privacy-by-Default** com revelação explícita auditada.
+- **Trilha de Auditoria LGPD (`/auditoria-lgpd`)**: Registro imutável (acessível a `ADMIN` e `AUDITOR_LGPD`) de acessos a textos clínicos, logins/falhas, execuções SQL, mutações de usuários/configurações e exportações Excel para prestação de contas ao DPO.
 - **Dependências BI & Indicadores (`/dependencias-bi`)**: Inventário de impacto em Power BI, relatórios e views corporativas com exportação/importação Excel.
 - **Central de Configurações (`/configuracoes`)**: Hub unificado (exclusivo `ADMIN`) para **Conexões Oracle**, **Motores SQL (Editor 3.0 & 2.0 com IA)**, **Instituições (MV)**, **Parâmetros & Report Web** e **Usuários & Acesso (RBAC)**.
 
@@ -49,5 +50,8 @@ Após subir, acesse **`http://localhost:3000`**, autentique-se com `admin` (senh
 | :--- | :--- |
 | [**Especificação Técnica**](docs/ESPECIFICACAO_TECNICA.md) | Arquitetura, diagrama Mermaid, stacks/versões, segurança Read-Only & AES-256, macros SQL e catálogo de APIs |
 | [**Catálogo de Funcionalidades & Governança**](docs/CATALOGO_FUNCIONALIDADES_E_GOVERNANCA.md) | Detalhamento completo de todas as telas e seu valor estratégico para Governança Clínica, ONA/JCI e TI |
-| [**Guia de Implantação Hospitalar**](docs/GUIA_IMPLANTACAO_HOSPITALAR.md) | Passo a passo para Linux/Windows/Coolify, onboarding em 5 minutos, backup de `./data` e troubleshooting Oracle |
-| [**Script Oracle Read-Only**](SQL/00_grants_minimos_governanca_mv.sql) | Grants mínimos `SELECT` para `DBAMV` e `EDITOR` |
+| [**Guia de Implantação Hospitalar**](docs/GUIA_IMPLANTACAO_HOSPITALAR.md) | Passo a passo para Linux/Windows/Enterprise, onboarding em 5 minutos, backup e troubleshooting Oracle |
+| [**Script Oracle Read-Only**](SQL/00_grants_minimos_governanca_mv.sql) | Grants mínimos `SELECT` para `DBAMV` e `EDITOR` + `GOVERDOC_RO_PROFILE` |
+| [**Trust Pack — Segurança & Arquitetura**](docs/trust-pack/DOSSIE_SEGURANCA_E_ARQUITETURA.md) | Dossiê executivo para CISO, InfoSec e DBA Oracle |
+| [**Trust Pack — RIPD LGPD & ANVISA**](docs/trust-pack/TEMPLATE_RIPD_LGPD_E_ENQUADRAMENTO_ANVISA.md) | Template RIPD (Art. 38), enquadramento não-SaMD (RDC 657/2022) e cláusulas DPA |
+| [**Trust Pack — INPI & Licenças Ed25519**](docs/trust-pack/CHECKLIST_REGISTRO_INPI_E_COMERCIALIZACAO.md) | Registro e-INPI, marcas NCL 09/42 e emissão offline com `scripts/license-cli.mjs` |

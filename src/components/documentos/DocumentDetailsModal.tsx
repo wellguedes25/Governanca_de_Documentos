@@ -2,7 +2,7 @@
 
 import React, { useState, useMemo, useEffect } from 'react';
 import Link from 'next/link';
-import * as XLSX from 'xlsx';
+import { exportWorkbookToXlsx } from '@/lib/excel';
 import {
   X, AlertTriangle, Database, FileText,
   Layers, Code2, Unlink, Copy, Check, ChevronDown, ChevronUp, ExternalLink,
@@ -542,28 +542,30 @@ export function DocumentDetailsModal({
   };
 
   // Exportação do Dossiê Completo em Excel Multi-abas (.xlsx)
-  const handleExportDossierExcel = () => {
+  const handleExportDossierExcel = async () => {
     try {
-      const wb = XLSX.utils.book_new();
+      const sheets: Array<{ name: string; rows: Record<string, unknown>[] }> = [];
 
       // 1. Especificações & Resumo
-      const specsSheet = XLSX.utils.json_to_sheet([
-        { Campo: 'Código MV', Valor: docId || '' },
-        { Campo: 'Nome do Documento', Valor: resolvedDocTitle },
-        { Campo: 'Motor', Valor: docVersion },
-        { Campo: hasPublishedVersion ? 'Versão Publicada (Ativa)' : 'Última Versão (Sem Publicação)', Valor: activeSpecs?.VALOR_VERSAO ? `v${activeSpecs.VALOR_VERSAO}` : 'N/A' },
-        { Campo: docVersion === 'V2' ? 'Versão Editável' : 'Versão de Teste', Valor: testVersion ? `v${testVersion.versionNumber}` : 'Nenhuma' },
-        { Campo: 'Tipo de Versão', Valor: activeSpecs ? getVersionLifecycleMeta(resolveVersionLifecycle(activeSpecs), docVersion).label : 'N/A' },
-        { Campo: 'Layout Base', Valor: activeSpecs?.DESCRICAO_TIPO_LAYOUT || 'Editor Clínico' },
-        { Campo: 'Cabeçalho', Valor: activeSpecs?.DOCUMENTO_CABECALHO ? `Doc ${activeSpecs.DOCUMENTO_CABECALHO}` : (activeSpecs?.CODIGO_LAYOUT_CABECALHO || 'Padrão') },
-        { Campo: 'Rodapé', Valor: activeSpecs?.CODIGO_LAYOUT_RODAPE || 'Padrão' },
-        { Campo: 'Qtd. Regras (Versão Ativa)', Valor: activeSpecs?.QUANTIDADE_REGRAS ?? rules.length },
-        { Campo: 'Qtd. Campos (Tela)', Valor: activeSpecs?.QUANTIDADE_CAMPOS ?? 0 },
-        { Campo: 'Qtd. Vínculos SQL', Valor: actions.length },
-        { Campo: 'Qtd. Perfis Vinculados', Valor: profiles.length },
-        { Campo: 'Data da Exportação', Valor: new Date().toLocaleString('pt-BR') }
-      ]);
-      XLSX.utils.book_append_sheet(wb, specsSheet, 'Especificacoes');
+      sheets.push({
+        name: 'Especificacoes',
+        rows: [
+          { Campo: 'Código MV', Valor: docId || '' },
+          { Campo: 'Nome do Documento', Valor: resolvedDocTitle },
+          { Campo: 'Motor', Valor: docVersion },
+          { Campo: hasPublishedVersion ? 'Versão Publicada (Ativa)' : 'Última Versão (Sem Publicação)', Valor: activeSpecs?.VALOR_VERSAO ? `v${activeSpecs.VALOR_VERSAO}` : 'N/A' },
+          { Campo: docVersion === 'V2' ? 'Versão Editável' : 'Versão de Teste', Valor: testVersion ? `v${testVersion.versionNumber}` : 'Nenhuma' },
+          { Campo: 'Tipo de Versão', Valor: activeSpecs ? getVersionLifecycleMeta(resolveVersionLifecycle(activeSpecs), docVersion).label : 'N/A' },
+          { Campo: 'Layout Base', Valor: activeSpecs?.DESCRICAO_TIPO_LAYOUT || 'Editor Clínico' },
+          { Campo: 'Cabeçalho', Valor: activeSpecs?.DOCUMENTO_CABECALHO ? `Doc ${activeSpecs.DOCUMENTO_CABECALHO}` : (activeSpecs?.CODIGO_LAYOUT_CABECALHO || 'Padrão') },
+          { Campo: 'Rodapé', Valor: activeSpecs?.CODIGO_LAYOUT_RODAPE || 'Padrão' },
+          { Campo: 'Qtd. Regras (Versão Ativa)', Valor: activeSpecs?.QUANTIDADE_REGRAS ?? rules.length },
+          { Campo: 'Qtd. Campos (Tela)', Valor: activeSpecs?.QUANTIDADE_CAMPOS ?? 0 },
+          { Campo: 'Qtd. Vínculos SQL', Valor: actions.length },
+          { Campo: 'Qtd. Perfis Vinculados', Valor: profiles.length },
+          { Campo: 'Data da Exportação', Valor: new Date().toLocaleString('pt-BR') }
+        ],
+      });
 
       // 2. Histórico de Versões
       if (metadata.length > 0) {
@@ -581,7 +583,7 @@ export function DocumentDetailsModal({
             Qtd_Campos: m.QUANTIDADE_CAMPOS ?? 0
           };
         });
-        XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(histRows), 'Historico');
+        sheets.push({ name: 'Historico', rows: histRows });
       }
 
       // 3. Vínculos SQL
@@ -592,7 +594,7 @@ export function DocumentDetailsModal({
           Doc_Relacionado: a.DOCUMENTO_RELACIONADO || a.GRUPO_DOCS_RELACIONADOS || '',
           Script_SQL: String(a.SCRIPT_ACAO_COMPLETO || a.SCRIPT || '').slice(0, 30000)
         }));
-        XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(actionRows), 'Vinculos_SQL');
+        sheets.push({ name: 'Vinculos_SQL', rows: actionRows });
       }
 
       // 4. Regras
@@ -609,7 +611,7 @@ export function DocumentDetailsModal({
           Alerta: r.DS_ALERTA || '',
           Script: String(r.SCRIPT || '').slice(0, 30000)
         }));
-        XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(ruleRows), 'Regras');
+        sheets.push({ name: 'Regras', rows: ruleRows });
       }
 
       // 5. Campos
@@ -624,7 +626,7 @@ export function DocumentDetailsModal({
           Status: f.SN_ATIVO === 1 ? 'Ativo' : 'Inativo',
           Qtd_Regras: f.QTD_REGRAS ?? 0
         }));
-        XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(fieldRows), 'Campos');
+        sheets.push({ name: 'Campos', rows: fieldRows });
       }
 
       // 6. Perfis Vinculados
@@ -635,10 +637,13 @@ export function DocumentDetailsModal({
           Modulo_Titulo: p.NM_TITULO || '',
           Unidade_Empresa: p.EMPRESA || ''
         }));
-        XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(profRows), 'Perfis_Vinculados');
+        sheets.push({ name: 'Perfis_Vinculados', rows: profRows });
       }
 
-      XLSX.writeFile(wb, `Dossie_Doc_${docId}_${new Date().toISOString().slice(0, 10)}.xlsx`);
+      await exportWorkbookToXlsx(
+        `Dossie_Doc_${docId}_${new Date().toISOString().slice(0, 10)}.xlsx`,
+        sheets
+      );
       toast.success(`Dossiê completo do Documento #${docId} exportado!`);
     } catch (err) {
       console.error('Erro ao exportar dossiê:', err);

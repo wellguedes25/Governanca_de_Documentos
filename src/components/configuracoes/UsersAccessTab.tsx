@@ -15,10 +15,11 @@ import {
   RotateCw,
   KeyRound,
   CheckCircle2,
+  Copy,
+  Smartphone,
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
-
-type UserRole = 'ADMIN' | 'ANALISTA';
+import { ALL_USER_ROLES, ROLE_LABELS, type UserRole } from '@/lib/rbac';
 
 interface AppUserItem {
   id: string;
@@ -26,12 +27,27 @@ interface AppUserItem {
   name: string;
   role: UserRole;
   active: boolean;
+  totpEnabled?: boolean;
   createdAt: string;
   updatedAt: string;
 }
 
+function getRoleBadgeStyle(role: UserRole): string {
+  switch (role) {
+    case 'ADMIN':
+      return 'bg-[var(--accent)] border-[var(--tint-olive-border)] text-[var(--accent-ink)]';
+    case 'AUDITOR_LGPD':
+      return 'tone-warning';
+    case 'VISUALIZADOR':
+      return 'bg-[var(--card-subtle)] border-[var(--border)] text-[var(--muted)]';
+    default:
+      return 'tone-info';
+  }
+}
+
 export function UsersAccessTab() {
   const [users, setUsers] = useState<AppUserItem[]>([]);
+  const [currentUserId, setCurrentUserId] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState('');
   const [modalOpen, setModalOpen] = useState(false);
@@ -41,6 +57,11 @@ export function UsersAccessTab() {
   const [deletingLoading, setDeletingLoading] = useState(false);
   const [feedback, setFeedback] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
   const [modalError, setModalError] = useState<string | null>(null);
+
+  // Estado 2FA TOTP da própria conta conectada
+  const [totpSetup, setTotpSetup] = useState<{ secret: string; otpauthUri: string } | null>(null);
+  const [totpCode, setTotpCode] = useState('');
+  const [totpBusy, setTotpBusy] = useState(false);
 
   const showFeedback = (type: 'success' | 'error', text: string) => {
     setFeedback({ type, text });
@@ -58,13 +79,20 @@ export function UsersAccessTab() {
   const loadUsers = async () => {
     setLoading(true);
     try {
-      const res = await fetch('/api/users');
-      const data = await res.json();
-      if (!res.ok) {
+      const [usersRes, sessionRes] = await Promise.all([
+        fetch('/api/users'),
+        fetch('/api/auth/session'),
+      ]);
+      const data = await usersRes.json();
+      if (!usersRes.ok) {
         showFeedback('error', data.error || 'Erro ao carregar usuários.');
         return;
       }
       setUsers(data.users || []);
+      if (sessionRes.ok) {
+        const sData = await sessionRes.json();
+        setCurrentUserId(sData?.session?.userId ?? null);
+      }
     } catch {
       showFeedback('error', 'Falha de comunicação ao buscar usuários.');
     } finally {
@@ -73,8 +101,21 @@ export function UsersAccessTab() {
   };
 
   useEffect(() => {
-    loadUsers();
+    let active = true;
+    void Promise.resolve().then(() => {
+      if (active) {
+        void loadUsers();
+      }
+    });
+    return () => {
+      active = false;
+    };
   }, []);
+
+  const currentUser = useMemo(
+    () => users.find((u) => u.id === currentUserId) ?? null,
+    [users, currentUserId]
+  );
 
   const openCreateModal = () => {
     setEditingUser(null);
@@ -109,12 +150,12 @@ export function UsersAccessTab() {
       setModalError('Informe o nome completo.');
       return;
     }
-    if (!editingUser && (!form.username.trim() || form.password.length < 6)) {
-      setModalError('Informe login e senha com pelo menos 6 caracteres.');
+    if (!editingUser && (!form.username.trim() || form.password.length < 8)) {
+      setModalError('Informe login e senha forte (mínimo 8 caracteres, com letra e número).');
       return;
     }
-    if (editingUser && form.password && form.password.length < 6) {
-      setModalError('A nova senha deve possuir ao menos 6 caracteres.');
+    if (editingUser && form.password && form.password.length < 8) {
+      setModalError('A nova senha deve possuir ao menos 8 caracteres (com letra e número).');
       return;
     }
 
@@ -181,6 +222,86 @@ export function UsersAccessTab() {
     }
   };
 
+  const handleStart2faSetup = async () => {
+    setTotpBusy(true);
+    try {
+      const res = await fetch('/api/users/2fa', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'SETUP' }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        showFeedback('error', data.error || 'Erro ao iniciar configuração 2FA.');
+        return;
+      }
+      setTotpSetup({ secret: data.secret, otpauthUri: data.otpauthUri });
+      setTotpCode('');
+    } catch {
+      showFeedback('error', 'Falha ao gerar chave 2FA.');
+    } finally {
+      setTotpBusy(false);
+    }
+  };
+
+  const handleEnable2fa = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!totpSetup) return;
+    setTotpBusy(true);
+    try {
+      const res = await fetch('/api/users/2fa', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'ENABLE',
+          secret: totpSetup.secret,
+          code: totpCode,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        showFeedback('error', data.error || 'Código 2FA inválido.');
+        return;
+      }
+      setTotpSetup(null);
+      setTotpCode('');
+      await loadUsers();
+      showFeedback('success', 'Autenticação em 2 Fatores (2FA TOTP) ativada!');
+    } catch {
+      showFeedback('error', 'Falha ao ativar 2FA.');
+    } finally {
+      setTotpBusy(false);
+    }
+  };
+
+  const handleDisable2fa = async (targetUserId?: string) => {
+    setTotpBusy(true);
+    try {
+      const isSelf = !targetUserId || targetUserId === currentUserId;
+      const res = await fetch('/api/users/2fa', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'DISABLE',
+          ...(targetUserId ? { targetUserId } : {}),
+          ...(isSelf ? { code: totpCode } : {}),
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        showFeedback('error', data.error || 'Não foi possível desativar 2FA.');
+        return;
+      }
+      setTotpCode('');
+      await loadUsers();
+      showFeedback('success', '2FA TOTP desativado com sucesso.');
+    } catch {
+      showFeedback('error', 'Erro ao desativar 2FA.');
+    } finally {
+      setTotpBusy(false);
+    }
+  };
+
   const filteredUsers = useMemo(() => {
     const q = search.trim().toLowerCase();
     if (!q) return users;
@@ -208,7 +329,7 @@ export function UsersAccessTab() {
             Usuários &amp; Controle de Acesso (RBAC)
           </h2>
           <p className="text-xs text-[var(--foreground-secondary)] mt-0.5">
-            Gerencie contas do portal e defina quem pode administrar conexões Oracle, SQL e configurações.
+            Gerencie contas locais, perfis granulares (Admin, Auditor LGPD, Analista, Visualizador) e proteção 2FA TOTP.
           </p>
         </div>
 
@@ -279,6 +400,129 @@ export function UsersAccessTab() {
         </div>
       </div>
 
+      {/* Card 2FA TOTP da própria conta local */}
+      {currentUser && (
+        <div className="bg-[var(--card-solid)] border border-[var(--border)] rounded-[22px] p-5 space-y-4">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="flex items-center gap-3">
+              <div className="w-10 h-10 rounded-2xl bg-[var(--accent)] border border-[var(--tint-olive-border)] text-[var(--accent-ink)] flex items-center justify-center shrink-0">
+                <Smartphone size={18} />
+              </div>
+              <div>
+                <h3 className="text-sm font-bold text-[var(--foreground)]">
+                  Autenticação em 2 Fatores (2FA TOTP) — @{currentUser.username}
+                </h3>
+                <p className="text-[11px] text-[var(--muted)]">
+                  Compatível com Microsoft Authenticator, Google Authenticator e Bitwarden.
+                </p>
+              </div>
+            </div>
+
+            {!currentUser.totpEnabled && !totpSetup && (
+              <button
+                type="button"
+                onClick={handleStart2faSetup}
+                disabled={totpBusy}
+                className="h-9 px-4 rounded-full sylva-lime-btn text-xs font-bold cursor-pointer disabled:opacity-50"
+              >
+                Ativar 2FA
+              </button>
+            )}
+          </div>
+
+          {totpSetup && (
+            <form onSubmit={handleEnable2fa} className="p-4 rounded-2xl bg-[var(--card-subtle)] border border-[var(--border)] space-y-3">
+              <div className="text-xs text-[var(--foreground-secondary)] space-y-2">
+                <p className="font-semibold text-[var(--foreground)]">
+                  1. Adicione esta chave secreta no aplicativo autenticador:
+                </p>
+                <div className="flex flex-wrap items-center gap-2">
+                  <code className="px-3 py-1.5 rounded-xl bg-[var(--card-solid)] border border-[var(--border)] font-mono text-xs text-[var(--accent-ink)]">
+                    {totpSetup.secret}
+                  </code>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      void navigator.clipboard.writeText(totpSetup.secret);
+                      showFeedback('success', 'Chave Base32 copiada!');
+                    }}
+                    className="h-8 px-3 rounded-full sylva-pill text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer"
+                  >
+                    <Copy size={12} /> Copiar Chave
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      void navigator.clipboard.writeText(totpSetup.otpauthUri);
+                      showFeedback('success', 'URI otpauth:// copiada!');
+                    }}
+                    className="h-8 px-3 rounded-full sylva-pill text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer"
+                  >
+                    <Copy size={12} /> Copiar URI
+                  </button>
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-end gap-2">
+                <div>
+                  <label className="block text-[11px] font-bold uppercase tracking-wider text-[var(--muted)] mb-1">
+                    2. Código de Confirmação (6 dígitos)
+                  </label>
+                  <input
+                    type="text"
+                    inputMode="numeric"
+                    maxLength={6}
+                    value={totpCode}
+                    onChange={(e) => setTotpCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
+                    placeholder="000000"
+                    className="h-9 w-36 px-3 rounded-xl bg-[var(--card-solid)] border border-[var(--border)] font-mono text-xs text-[var(--foreground)]"
+                  />
+                </div>
+                <button
+                  type="submit"
+                  disabled={totpBusy || totpCode.length !== 6}
+                  className="h-9 px-4 rounded-full sylva-lime-btn text-xs font-bold cursor-pointer disabled:opacity-50"
+                >
+                  Confirmar Ativação
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setTotpSetup(null)}
+                  className="h-9 px-4 rounded-full sylva-pill text-xs font-semibold cursor-pointer"
+                >
+                  Cancelar
+                </button>
+              </div>
+            </form>
+          )}
+
+          {currentUser.totpEnabled && (
+            <div className="flex flex-wrap items-center gap-2 pt-1">
+              <span className="px-2.5 py-1 rounded-full text-[10px] font-bold uppercase border tone-success">
+                2FA Ativo
+              </span>
+              <input
+                type="text"
+                inputMode="numeric"
+                maxLength={6}
+                value={totpCode}
+                onChange={(e) => setTotpCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
+                placeholder="Código atual (6 dígitos)"
+                className="h-8 w-44 px-3 rounded-xl bg-[var(--card-subtle)] border border-[var(--border)] font-mono text-xs text-[var(--foreground)]"
+              />
+              <button
+                type="button"
+                onClick={() => handleDisable2fa(currentUser.id)}
+                disabled={totpBusy || totpCode.length !== 6}
+                className="h-8 px-3.5 rounded-full sylva-pill text-[11px] font-semibold text-rose-500 cursor-pointer disabled:opacity-50"
+              >
+                Desativar Meu 2FA
+              </button>
+            </div>
+          )}
+        </div>
+      )}
+
       {/* Tabela Principal */}
       <div className="bg-[var(--card-solid)] border border-[var(--border)] rounded-[24px] overflow-hidden shadow-sm">
         <div className="p-4 sm:p-5 border-b border-[var(--border-subtle)] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
@@ -310,6 +554,7 @@ export function UsersAccessTab() {
                 <tr className="border-b border-[var(--border-subtle)] text-[10px] font-bold uppercase tracking-wider text-[var(--muted)] bg-[var(--card-subtle)]/50">
                   <th className="py-3.5 px-5">Usuário</th>
                   <th className="py-3.5 px-4">Perfil</th>
+                  <th className="py-3.5 px-4">2FA</th>
                   <th className="py-3.5 px-4">Status</th>
                   <th className="py-3.5 px-4">Atualizado em</th>
                   <th className="py-3.5 px-5 text-right">Ações</th>
@@ -333,13 +578,31 @@ export function UsersAccessTab() {
                       <span
                         className={cn(
                           'inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wider border',
-                          u.role === 'ADMIN'
-                            ? 'bg-[var(--accent)] border-[var(--tint-olive-border)] text-[var(--accent-ink)]'
-                            : 'tone-info'
+                          getRoleBadgeStyle(u.role)
                         )}
                       >
-                        {u.role === 'ADMIN' ? 'Administrador' : 'Analista'}
+                        {ROLE_LABELS[u.role] || u.role}
                       </span>
+                    </td>
+                    <td className="py-3.5 px-4">
+                      {u.totpEnabled ? (
+                        <div className="inline-flex items-center gap-1.5">
+                          <span className="px-2 py-0.5 rounded-full text-[10px] font-bold uppercase border tone-success">
+                            Ativo
+                          </span>
+                          {u.id !== currentUserId && (
+                            <button
+                              type="button"
+                              onClick={() => handleDisable2fa(u.id)}
+                              className="text-[10px] font-semibold text-rose-500 hover:underline cursor-pointer"
+                            >
+                              Resetar
+                            </button>
+                          )}
+                        </div>
+                      ) : (
+                        <span className="text-[11px] text-[var(--muted)]">Inativo</span>
+                      )}
                     </td>
                     <td className="py-3.5 px-4">
                       <span
@@ -460,7 +723,7 @@ export function UsersAccessTab() {
                 <input
                   type="password"
                   required={!editingUser}
-                  placeholder="Mínimo de 6 caracteres"
+                  placeholder="Mínimo 8 caracteres (letras e números)"
                   value={form.password}
                   onChange={(e) => setForm((f) => ({ ...f, password: e.target.value }))}
                   className="w-full h-10 bg-[var(--card-subtle)] border border-[var(--border)] rounded-xl px-3.5 text-xs text-[var(--foreground)] focus:outline-none focus:border-[var(--lime)]"
@@ -477,8 +740,11 @@ export function UsersAccessTab() {
                     onChange={(e) => setForm((f) => ({ ...f, role: e.target.value as UserRole }))}
                     className="w-full h-10 bg-[var(--card-subtle)] border border-[var(--border)] rounded-xl px-3 text-xs font-semibold text-[var(--foreground)] focus:outline-none focus:border-[var(--lime)]"
                   >
-                    <option value="ANALISTA">Analista (Uso Operacional)</option>
-                    <option value="ADMIN">Administrador (Total)</option>
+                    {ALL_USER_ROLES.map((r) => (
+                      <option key={r} value={r}>
+                        {ROLE_LABELS[r]}
+                      </option>
+                    ))}
                   </select>
                 </div>
 

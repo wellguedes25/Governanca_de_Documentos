@@ -20,34 +20,33 @@ ENV NEXT_TELEMETRY_DISABLED=1
 RUN mkdir -p data && npm run build
 
 # ==========================================
-# Estágio 3: Runner + Oracle Instant Client
+# Estágio 3: Runner (Thin Mode padrão; Instant Client opcional para Oracle 11g)
 # ==========================================
 FROM node:20-bookworm-slim AS runner
 WORKDIR /app
+
+ARG INSTALL_ORACLE_INSTANT_CLIENT=false
 
 ENV NODE_ENV=production
 ENV NEXT_TELEMETRY_DISABLED=1
 ENV PORT=3000
 ENV HOSTNAME="0.0.0.0"
 
-# Instala dependências nativas e Oracle Instant Client Basic Light (Linux x64)
 RUN apt-get update && apt-get install -y --no-install-recommends \
-      libaio1 \
-      unzip \
       curl \
       ca-certificates \
-    && mkdir -p /opt/oracle \
-    && curl -fL -o /tmp/instantclient.zip https://download.oracle.com/otn_software/linux/instantclient/instantclient-basiclite-linuxx64.zip \
-    && unzip -q /tmp/instantclient.zip -d /opt/oracle \
-    && rm -f /tmp/instantclient.zip \
-    && ln -s /opt/oracle/instantclient_* /opt/oracle/instantclient \
-    && echo /opt/oracle/instantclient > /etc/ld.so.conf.d/oracle-instantclient.conf \
-    && ldconfig \
-    && apt-get purge -y unzip \
+    && if [ "$INSTALL_ORACLE_INSTANT_CLIENT" = "true" ]; then \
+         apt-get install -y --no-install-recommends libaio1 unzip \
+         && mkdir -p /opt/oracle \
+         && curl -fL -o /tmp/instantclient.zip https://download.oracle.com/otn_software/linux/instantclient/instantclient-basiclite-linuxx64.zip \
+         && unzip -q /tmp/instantclient.zip -d /opt/oracle \
+         && rm -f /tmp/instantclient.zip \
+         && ln -s /opt/oracle/instantclient_* /opt/oracle/instantclient \
+         && echo /opt/oracle/instantclient > /etc/ld.so.conf.d/oracle-instantclient.conf \
+         && ldconfig \
+         && apt-get purge -y unzip; \
+       fi \
     && rm -rf /var/lib/apt/lists/*
-
-ENV LD_LIBRARY_PATH=/opt/oracle/instantclient
-ENV ORACLE_CLIENT_PATH=/opt/oracle/instantclient
 
 RUN addgroup --system --gid 1001 nodejs \
     && adduser --system --uid 1001 nextjs
@@ -61,5 +60,5 @@ RUN mkdir -p /app/data && chown -R nextjs:nodejs /app/data
 
 EXPOSE 3000
 
-# Garante permissão de escrita em volumes montados no Coolify antes de iniciar como usuário não-root nextjs
+# Garante permissão de escrita em volumes montados antes de iniciar como usuário não-root nextjs
 CMD ["sh", "-c", "mkdir -p /app/data && chown -R nextjs:nodejs /app/data && exec su -s /bin/sh nextjs -c 'node server.js'"]

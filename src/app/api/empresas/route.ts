@@ -1,9 +1,13 @@
 import { NextResponse } from 'next/server';
 import { executeQuery } from '@/lib/oracle';
 import { getData } from '@/lib/storage';
+import { requireAuth } from '@/lib/auth-guard';
 export const dynamic = 'force-dynamic';
 
 export async function GET() {
+  const auth = await requireAuth();
+  if (auth.errorResponse) return auth.errorResponse;
+
   const data = await getData();
   const connection = data.connections.find(c => c.id === data.activeConnectionId);
 

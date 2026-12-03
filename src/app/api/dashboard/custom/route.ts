@@ -1,7 +1,11 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getData, saveData, CustomCard } from '@/lib/storage';
+import { requireAuth, requireRoles } from '@/lib/auth-guard';
 
 export async function GET(req: NextRequest) {
+  const auth = await requireAuth();
+  if (auth.errorResponse) return auth.errorResponse;
+
   try {
     const data = await getData();
     return NextResponse.json(data.customCards || []);
@@ -11,6 +15,9 @@ export async function GET(req: NextRequest) {
 }
 
 export async function POST(req: NextRequest) {
+  const auth = await requireRoles(['ADMIN', 'ANALISTA']);
+  if (auth.errorResponse) return auth.errorResponse;
+
   try {
     const card: CustomCard = await req.json();
     const data = await getData();
@@ -33,6 +40,9 @@ export async function POST(req: NextRequest) {
 }
 
 export async function DELETE(req: NextRequest) {
+  const auth = await requireRoles(['ADMIN', 'ANALISTA']);
+  if (auth.errorResponse) return auth.errorResponse;
+
   try {
     const { searchParams } = new URL(req.url);
     const id = searchParams.get('id');

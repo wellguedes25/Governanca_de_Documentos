@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import { getData, STORAGE_FILE } from '@/lib/storage';
 import { executeQuery } from '@/lib/oracle';
 import { getPeriodCacheKey, normalizePeriodFilter } from '@/lib/period';
+import { requireAuth } from '@/lib/auth-guard';
 
 // Cache simples em memória para evitar sobrecarga no Oracle em requisições paralelas
 const globalCache = global as any;
@@ -12,6 +13,9 @@ if (!globalCache.dashboardCache) {
 const CACHE_TTL = 60 * 1000; // 1 minuto
 
 export async function GET(request: Request) {
+  const auth = await requireAuth();
+  if (auth.errorResponse) return auth.errorResponse;
+
   const { searchParams } = new URL(request.url);
   const type = searchParams.get('type') || 'all';
   const force = searchParams.get('force') === 'true';

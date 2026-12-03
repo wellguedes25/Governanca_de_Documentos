@@ -19,11 +19,13 @@ import {
   Sparkles,
   Layers,
   BarChart3,
-  Stethoscope
+  Stethoscope,
+  ShieldCheck
 } from 'lucide-react';
 import { useUI } from '@/context/UIContext';
 import { cn } from '@/lib/utils';
 import { useEffect, useRef, useState } from 'react';
+import { canAccessAdmin, canAccessAuditLogs, type UserRole } from '@/lib/rbac';
 
 interface SidebarProps {
   mobileOpen?: boolean;
@@ -42,6 +44,7 @@ const mainMenuItems = [
 ];
 
 const infraMenuItems = [
+  { href: '/auditoria-lgpd', label: 'Auditoria LGPD', icon: ShieldCheck },
   { href: '/configuracoes', label: 'Configurações', icon: Settings },
 ];
 
@@ -51,7 +54,7 @@ export default function Sidebar({ mobileOpen = false, onCloseMobile }: SidebarPr
   const pathname = usePathname();
   const { sidebarOpen, setSidebarOpen, docVersion, setDocVersion, theme, toggleTheme } = useUI();
   const lastPathnameRef = useRef<string | null>(null);
-  const [userRole, setUserRole] = useState<'ADMIN' | 'ANALISTA' | null>(null);
+  const [userRole, setUserRole] = useState<UserRole | null>(null);
 
   useEffect(() => {
     let mounted = true;
@@ -228,9 +231,15 @@ export default function Sidebar({ mobileOpen = false, onCloseMobile }: SidebarPr
         </div>
       </div>
 
-      {/* Rodapé — Infraestrutura (Apenas ADMIN) + Toggle Dark Mode estilo Sylva */}
+      {/* Rodapé — Infraestrutura (ADMIN & AUDITOR_LGPD) + Toggle Dark Mode estilo Sylva */}
       <div className="pt-4 mt-4 border-t border-[var(--border-subtle)] space-y-1">
-        {userRole === 'ADMIN' && infraMenuItems.map((item) => {
+        {infraMenuItems
+          .filter((item) =>
+            item.href === '/auditoria-lgpd'
+              ? canAccessAuditLogs(userRole)
+              : canAccessAdmin(userRole)
+          )
+          .map((item) => {
           const isActive = pathname === item.href || pathname.startsWith(item.href);
           const Icon = item.icon;
           return (
@@ -328,7 +337,13 @@ export default function Sidebar({ mobileOpen = false, onCloseMobile }: SidebarPr
       </div>
 
       <div className="flex flex-col items-center gap-1.5 pt-3 border-t border-[var(--border-subtle)]">
-        {userRole === 'ADMIN' && infraMenuItems.map((item) => {
+        {infraMenuItems
+          .filter((item) =>
+            item.href === '/auditoria-lgpd'
+              ? canAccessAuditLogs(userRole)
+              : canAccessAdmin(userRole)
+          )
+          .map((item) => {
           const isActive = pathname === item.href || pathname.startsWith(item.href);
           const Icon = item.icon;
           return (

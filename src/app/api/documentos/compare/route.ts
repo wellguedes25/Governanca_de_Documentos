@@ -4,6 +4,7 @@ import { executeQuery } from '@/lib/oracle';
 import { DEFAULT_SQL_QUERIES } from '@/lib/default-queries';
 import { isDemoConnection, buildDemoVersionCompare } from '@/lib/demo-mock';
 import { computeVersionDiff, extractReferencedDocs } from '@/lib/version-diff';
+import { requireAuth } from '@/lib/auth-guard';
 import {
   groupMetadataByVersion,
   getVersionLifecycleMeta,
@@ -411,6 +412,9 @@ async function handleV3VersionCompare(params: {
 }
 
 export async function GET(request: Request) {
+  const auth = await requireAuth();
+  if (auth.errorResponse) return auth.errorResponse;
+
   try {
     const { searchParams } = new URL(request.url);
     const docId = (searchParams.get('docId') || '').trim();
@@ -427,6 +431,9 @@ export async function GET(request: Request) {
 }
 
 export async function POST(request: Request) {
+  const auth = await requireAuth();
+  if (auth.errorResponse) return auth.errorResponse;
+
   try {
     const body = await request.json();
     const docId = String(body?.docId ?? '').trim();

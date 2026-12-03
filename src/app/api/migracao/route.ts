@@ -4,7 +4,10 @@ import path from 'path';
 import { getData } from '@/lib/storage';
 import { executeQuery } from '@/lib/oracle';
 import { DEMO_CONNECTION_ID, DEMO_MIGRATION_DEMANDS, getDemoMigrationCatalog } from '@/lib/demo-mock';
+import { eq } from 'drizzle-orm';
+import { ensureDatabaseReady, getDb, isDatabaseConfigured, migrationsKanban } from '@/db';
 import { DocumentoMigracao, MigracaoKpisData, DocumentoFlexItem } from '@/types/migracao.types';
+import { requireAuth, requireRoles } from '@/lib/auth-guard';
 
 let demoDemandsMemory: DocumentoMigracao[] | null = null;
 function getDemoDemands(): DocumentoMigracao[] {
@@ -51,14 +54,74 @@ function getStoredDemands(connectionId: string | null): DocumentoMigracao[] {
   }
 }
 
-function saveStoredDemands(connectionId: string | null, demands: DocumentoMigracao[]) {
+function saveStoredDemandsFile(connectionId: string | null, demands: DocumentoMigracao[]) {
   try {
     const filePath = getDemandsFilePath(connectionId);
+    const dir = path.dirname(filePath);
+    if (!fs.existsSync(dir)) {
+      fs.mkdirSync(dir, { recursive: true });
+    }
     fs.writeFileSync(filePath, JSON.stringify(demands, null, 2), 'utf8');
   } catch (err) {
     console.error(`Erro ao salvar ${getDemandsFilePath(connectionId)}:`, err);
     throw err;
   }
+}
+
+async function getStoredDemandsAsync(connectionId: string | null): Promise<DocumentoMigracao[]> {
+  if (!isDatabaseConfigured()) {
+    return getStoredDemands(connectionId);
+  }
+  await ensureDatabaseReady();
+  const db = getDb();
+  const connKey = connectionId || 'default';
+  const rows = await db
+    .select()
+    .from(migrationsKanban)
+    .where(eq(migrationsKanban.connectionId, connKey));
+
+  if (rows.length > 0) {
+    return rows
+      .map((r) => r.payload as unknown as DocumentoMigracao)
+      .sort((a, b) => String(b.updated_at || '').localeCompare(String(a.updated_at || '')));
+  }
+
+  const legacy = getStoredDemands(connectionId);
+  if (legacy.length > 0) {
+    await saveStoredDemandsAsync(connectionId, legacy);
+  }
+  return legacy;
+}
+
+async function saveStoredDemandsAsync(
+  connectionId: string | null,
+  demands: DocumentoMigracao[]
+): Promise<void> {
+  if (!isDatabaseConfigured()) {
+    saveStoredDemandsFile(connectionId, demands);
+    return;
+  }
+  await ensureDatabaseReady();
+  const db = getDb();
+  const connKey = connectionId || 'default';
+  await db.transaction(async (tx) => {
+    await tx.delete(migrationsKanban).where(eq(migrationsKanban.connectionId, connKey));
+    if (demands.length > 0) {
+      await tx.insert(migrationsKanban).values(
+        demands.map((d) => ({
+          id: d.id,
+          connectionId: connKey,
+          documentoFlexId: String(d.documento_flex_id),
+          documentoHtml5Id: d.documento_html5_id ? String(d.documento_html5_id) : null,
+          status: String(d.status || 'PENDENTES'),
+          complexidade: String(d.complexidade || 'MEDIA'),
+          payload: d as unknown as Record<string, unknown>,
+          createdAt: d.created_at ? new Date(d.created_at) : new Date(),
+          updatedAt: d.updated_at ? new Date(d.updated_at) : new Date(),
+        }))
+      );
+    }
+  });
 }
 
 function readCachedDocs(filePath: string, tecnologia: 'FLEX' | 'HTML5'): DocumentoFlexItem[] {
@@ -84,6 +147,9 @@ function readCachedDocs(filePath: string, tecnologia: 'FLEX' | 'HTML5'): Documen
 }
 
 export async function GET(request: Request) {
+  const auth = await requireAuth();
+  if (auth.errorResponse) return auth.errorResponse;
+
   try {
     const { searchParams } = new URL(request.url);
     const forceSync = searchParams.get('sync') === 'true';
@@ -91,7 +157,7 @@ export async function GET(request: Request) {
     const connId = storageData.activeConnectionId;
     const isDemo = connId === DEMO_CONNECTION_ID;
 
-    const demands = isDemo ? getDemoDemands() : getStoredDemands(connId);
+    const demands = isDemo ? getDemoDemands() : await getStoredDemandsAsync(connId);
     let docsFlexTotal: DocumentoFlexItem[] = [];
     let docsHtml5Total: DocumentoFlexItem[] = [];
 
@@ -205,12 +271,15 @@ export async function GET(request: Request) {
 }
 
 export async function POST(request: Request) {
+  const auth = await requireRoles(['ADMIN', 'ANALISTA']);
+  if (auth.errorResponse) return auth.errorResponse;
+
   try {
     const body = await request.json();
     const storageData = await getData();
     const connId = storageData.activeConnectionId;
     const isDemo = connId === DEMO_CONNECTION_ID;
-    const demands = isDemo ? getDemoDemands() : getStoredDemands(connId);
+    const demands = isDemo ? getDemoDemands() : await getStoredDemandsAsync(connId);
 
     if (!body.documento_flex_id) {
       return NextResponse.json({ error: 'Documento Flex de origem é obrigatório' }, { status: 400 });
@@ -268,7 +337,7 @@ export async function POST(request: Request) {
     }
 
     if (!isDemo) {
-      saveStoredDemands(connId, demands);
+      await saveStoredDemandsAsync(connId, demands);
     }
 
     return NextResponse.json({
@@ -282,6 +351,9 @@ export async function POST(request: Request) {
 }
 
 export async function PATCH(request: Request) {
+  const auth = await requireRoles(['ADMIN', 'ANALISTA']);
+  if (auth.errorResponse) return auth.errorResponse;
+
   try {
     const body = await request.json();
     const { id, status } = body;
@@ -293,7 +365,7 @@ export async function PATCH(request: Request) {
     const storageData = await getData();
     const connId = storageData.activeConnectionId;
     const isDemo = connId === DEMO_CONNECTION_ID;
-    const demands = isDemo ? getDemoDemands() : getStoredDemands(connId);
+    const demands = isDemo ? getDemoDemands() : await getStoredDemandsAsync(connId);
     const demandIndex = demands.findIndex(d => d.id === id);
 
     if (demandIndex === -1) {
@@ -308,7 +380,7 @@ export async function PATCH(request: Request) {
     }
 
     if (!isDemo) {
-      saveStoredDemands(connId, demands);
+      await saveStoredDemandsAsync(connId, demands);
     }
 
     return NextResponse.json({
@@ -322,6 +394,9 @@ export async function PATCH(request: Request) {
 }
 
 export async function DELETE(request: Request) {
+  const auth = await requireRoles(['ADMIN', 'ANALISTA']);
+  if (auth.errorResponse) return auth.errorResponse;
+
   try {
     const { searchParams } = new URL(request.url);
     const id = searchParams.get('id');
@@ -333,7 +408,7 @@ export async function DELETE(request: Request) {
     const storageData = await getData();
     const connId = storageData.activeConnectionId;
     const isDemo = connId === DEMO_CONNECTION_ID;
-    const demands = isDemo ? getDemoDemands() : getStoredDemands(connId);
+    const demands = isDemo ? getDemoDemands() : await getStoredDemandsAsync(connId);
     const filtered = demands.filter(d => d.id !== id);
 
     if (filtered.length === demands.length) {
@@ -343,7 +418,7 @@ export async function DELETE(request: Request) {
     if (isDemo) {
       demoDemandsMemory = filtered;
     } else {
-      saveStoredDemands(connId, filtered);
+      await saveStoredDemandsAsync(connId, filtered);
     }
 
     return NextResponse.json({ success: true, message: 'Demanda excluída com sucesso' });

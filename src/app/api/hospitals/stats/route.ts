@@ -2,8 +2,12 @@ import { NextResponse } from 'next/server';
 import { getData, STORAGE_FILE } from '@/lib/storage';
 import { executeQuery } from '@/lib/oracle';
 import { normalizePeriodFilter } from '@/lib/period';
+import { requireAuth } from '@/lib/auth-guard';
 
 export async function GET(request: Request) {
+  const auth = await requireAuth();
+  if (auth.errorResponse) return auth.errorResponse;
+
   const { searchParams } = new URL(request.url);
   const hospitalId = searchParams.get('id');
   const force = searchParams.get('force') === 'true';

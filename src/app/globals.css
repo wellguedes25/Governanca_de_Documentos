@@ -25,6 +25,8 @@
   color-scheme: dark;
 
   /* Core Canvas & Typography */
+  --font-inter: "Inter", "Segoe UI", system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
+  --font-manrope: "Manrope", "Inter", "Segoe UI", system-ui, -apple-system, sans-serif;
   --background: #141312;
   --background-elevated: #1B1A18;
   --foreground: #F4F3EE;

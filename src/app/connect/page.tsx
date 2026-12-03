@@ -33,6 +33,7 @@ import { Badge } from '@/components/ui/badge';
 import { cn } from '@/lib/utils';
 import { useUI } from '@/context/UIContext';
 import { formatDatabaseError, FriendlyErrorInfo } from '@/lib/error-formatter';
+import type { UserRole } from '@/lib/rbac';
 
 interface ConnectionItem {
   id: string;
@@ -46,7 +47,7 @@ interface AuthenticatedUser {
   id: string;
   username: string;
   name: string;
-  role: 'ADMIN' | 'ANALISTA';
+  role: UserRole;
 }
 
 async function parseJsonSafe(res: Response): Promise<any> {
@@ -67,17 +68,25 @@ function ConnectPageContent() {
   const searchParams = useSearchParams();
   const { setDocVersion, theme, toggleTheme, clearCache, setActiveConnInfo } = useUI();
   const redirectTarget = searchParams.get('redirect') || '/dashboard';
+  const authReason = searchParams.get('reason');
+  const ssoError = searchParams.get('ssoError');
 
   // Etapa horizontal: 'login' (Slide 1) <-> 'connect' (Slide 2)
   const [step, setStep] = useState<'login' | 'connect'>('login');
   const [loginUsername, setLoginUsername] = useState('');
   const [loginPassword, setLoginPassword] = useState('');
+  const [totpCode, setTotpCode] = useState('');
+  const [requiresTotp, setRequiresTotp] = useState(false);
   const [showPassword, setShowPassword] = useState(false);
   const [authenticating, setAuthenticating] = useState(false);
   const [loginError, setLoginError] = useState<string | null>(null);
   const [loginSuccessBanner, setLoginSuccessBanner] = useState(false);
   const [enteringDemo, setEnteringDemo] = useState(false);
   const [authUser, setAuthUser] = useState<AuthenticatedUser | null>(null);
+  const [oidcEnabled, setOidcEnabled] = useState(false);
+  const [oidcProviderName, setOidcProviderName] = useState('SSO Corporativo');
+  const [ldapEnabled, setLdapEnabled] = useState(false);
+  const [demoEnabled, setDemoEnabled] = useState(false);
 
   // Estado da etapa 2 (Conexões Oracle / Sandbox & Motor)
   const [connections, setConnections] = useState<ConnectionItem[]>([]);
@@ -109,6 +118,10 @@ function ConnectPageContent() {
         if (!res.ok) throw new Error(data.error || 'Falha ao listar conexões.');
         if (mounted) {
           setConnections(data.connections || []);
+          setDemoEnabled(Boolean(data.demoEnabled));
+          setOidcEnabled(Boolean(data.oidcEnabled));
+          if (data.oidcProviderName) setOidcProviderName(String(data.oidcProviderName));
+          setLdapEnabled(Boolean(data.ldapEnabled));
           if (data.defaultActiveId) {
             setSelectedConnId(data.defaultActiveId);
           } else if (data.connections?.length > 0) {
@@ -147,10 +160,14 @@ function ConnectPageContent() {
           action: 'LOGIN',
           username: loginUsername.trim(),
           password: loginPassword,
+          ...(totpCode.trim() ? { totpCode: totpCode.trim() } : {}),
         }),
       });
       const data = await parseJsonSafe(res);
       if (!res.ok || !data.success) {
+        if (data.requiresTotp) {
+          setRequiresTotp(true);
+        }
         setLoginError(data.error || 'Usuário ou senha inválidos.');
         return;
       }
@@ -276,6 +293,7 @@ function ConnectPageContent() {
           version: selectedVersion,
           username: loginUsername.trim(),
           password: loginPassword,
+          ...(totpCode.trim() ? { totpCode: totpCode.trim() } : {}),
         }),
       });
 
@@ -494,9 +512,23 @@ function ConnectPageContent() {
                     </div>
 
                     <div className="space-y-3.5">
+                      {authReason === 'idle' && (
+                        <div className="p-3 rounded-2xl tone-warning border text-xs flex items-center gap-2">
+                          <AlertTriangle size={15} className="shrink-0" />
+                          <span>Sua sessão foi encerrada automaticamente por inatividade (LGPD).</span>
+                        </div>
+                      )}
+
+                      {ssoError && (
+                        <div className="p-3 rounded-2xl tone-danger border text-xs flex items-center gap-2">
+                          <AlertTriangle size={15} className="shrink-0" />
+                          <span>{ssoError}</span>
+                        </div>
+                      )}
+
                       <div className="space-y-1.5">
                         <label className="text-[11px] font-bold uppercase tracking-wider text-[var(--foreground-secondary)]">
-                          Usuário
+                          Usuário {ldapEnabled ? '(Local ou AD/LDAP)' : ''}
                         </label>
                         <div className="relative">
                           <User
@@ -547,36 +579,38 @@ function ConnectPageContent() {
                           </button>
                         </div>
                       </div>
+                      {requiresTotp && (
+                        <div className="space-y-1.5 animate-in fade-in duration-200">
+                          <label className="text-[11px] font-bold uppercase tracking-wider text-[var(--accent-ink)]">
+                            Código 2FA (Authenticator — 6 dígitos)
+                          </label>
+                          <div className="relative">
+                            <ShieldCheck
+                              size={15}
+                              className="absolute left-3.5 top-1/2 -translate-y-1/2 text-[var(--accent-ink)] pointer-events-none"
+                            />
+                            <input
+                              type="text"
+                              inputMode="numeric"
+                              maxLength={6}
+                              autoFocus
+                              placeholder="000000"
+                              value={totpCode}
+                              onChange={(e) => {
+                                setTotpCode(e.target.value.replace(/\D/g, '').slice(0, 6));
+                                setLoginError(null);
+                              }}
+                              className="w-full h-11 bg-[var(--card-solid)] border border-[var(--lime)] rounded-2xl pl-10 pr-4 text-sm font-mono tracking-[0.35em] text-[var(--foreground)] placeholder:text-[var(--muted)] focus:outline-none transition-all"
+                            />
+                          </div>
+                        </div>
+                      )}
                     </div>
 
-                    {/* Atalhos discretos apenas em ambiente local de desenvolvimento */}
-                    {process.env.NODE_ENV !== 'production' && (
-                      <div className="p-3 rounded-2xl bg-[var(--card-subtle)] border border-[var(--border)] flex flex-wrap items-center justify-between gap-2 text-[11px]">
-                        <span className="text-[var(--muted)] font-medium">Acesso inicial padrão (dev):</span>
-                        <div className="flex items-center gap-1.5">
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setLoginUsername('admin');
-                              setLoginPassword('admin123');
-                              setLoginError(null);
-                            }}
-                            className="px-2.5 py-1 rounded-full sylva-pill text-[10px] font-bold text-[var(--accent-ink)] hover:border-[var(--lime)] cursor-pointer"
-                          >
-                            Admin (admin)
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setLoginUsername('analista');
-                              setLoginPassword('analista123');
-                              setLoginError(null);
-                            }}
-                            className="px-2.5 py-1 rounded-full sylva-pill text-[10px] font-bold text-[var(--foreground-secondary)] hover:border-[var(--border-strong)] cursor-pointer"
-                          >
-                            Analista (analista)
-                          </button>
-                        </div>
+                    {ldapEnabled && (
+                      <div className="p-3 rounded-2xl bg-[var(--card-subtle)] border border-[var(--border)] flex items-center gap-2 text-[11px] text-[var(--foreground-secondary)]">
+                        <ShieldCheck size={14} className="text-[var(--accent-ink)] shrink-0" />
+                        <span>Autenticação corporativa Active Directory / LDAPS habilitada.</span>
                       </div>
                     )}
 
@@ -616,7 +650,20 @@ function ConnectPageContent() {
                       )}
                     </Button>
 
-                    {/* Acesso Direto ao Sandbox (Sem Login) */}
+                    {oidcEnabled && (
+                      <div className="pt-1">
+                        <a
+                          href={`/api/auth/oidc/login?redirect=${encodeURIComponent(redirectTarget)}`}
+                          className="w-full h-11 rounded-full border border-[var(--border-strong)] bg-[var(--card-subtle)] hover:bg-[var(--card-hover)] text-[var(--foreground)] font-bold text-xs flex items-center justify-center gap-2 transition-all"
+                        >
+                          <ShieldCheck size={15} className="text-[var(--accent-ink)]" />
+                          <span>Entrar com {oidcProviderName} (SSO)</span>
+                        </a>
+                      </div>
+                    )}
+
+                    {/* Acesso Direto ao Sandbox (Sem Login — apenas quando ENABLE_DEMO_MODE=true) */}
+                    {demoEnabled && (
                     <div className="pt-1 space-y-3">
                       <div className="flex items-center gap-3 text-[10px] font-bold uppercase tracking-wider text-[var(--muted)]">
                         <span className="h-[1px] flex-1 bg-[var(--border-subtle)]" />
@@ -659,6 +706,7 @@ function ConnectPageContent() {
                         />
                       </button>
                     </div>
+                    )}
                   </form>
                 </div>
 

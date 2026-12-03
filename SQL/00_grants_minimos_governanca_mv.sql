@@ -1,14 +1,28 @@
 -- =============================================================================
--- GOVERDOC PRO - SCRIPT DE PRIVILÉGIOS MÍNIMOS (100% READ-ONLY)
+-- GOVERDOC PRO - SCRIPT DE PRIVILÉGIOS MÍNIMOS (100% READ-ONLY NO ORACLE MV)
 -- Executar conectado como DBA (SYS ou SYSTEM) na instância Oracle do MV.
--- Substitua &USUARIO_GOVERDOC e &SENHA_FORTE conforme política de segurança.
+-- RECOMENDAÇÃO DE PRODUÇÃO: Apontar a conexão para réplica Oracle Data Guard /
+-- Standby de leitura sempre que disponível no hospital.
+-- Nenhum objeto é criado e nenhuma operação INSERT/UPDATE/DELETE é executada
+-- no banco Oracle do hospital (resultados de auditoria ficam no PostgreSQL próprio).
 -- =============================================================================
 
--- 1. Criação do usuário dedicado de leitura (opcional: pule se já existir)
-CREATE USER GOVERDOC_RO IDENTIFIED BY "TroqueEssaSenha#2026";
+-- 1. Profile de proteção contra degradação do banco de produção MV
+CREATE PROFILE GOVERDOC_RO_PROFILE LIMIT
+  SESSIONS_PER_USER      20
+  IDLE_TIME              15
+  CONNECT_TIME           60
+  CPU_PER_CALL           30000
+  LOGICAL_READS_PER_CALL 500000
+  FAILED_LOGIN_ATTEMPTS  5
+  PASSWORD_LOCK_TIME     1/24;
+
+-- 2. Criação do usuário dedicado de leitura (opcional: pule se já existir)
+CREATE USER GOVERDOC_RO IDENTIFIED BY "TroqueEssaSenha#2026"
+  PROFILE GOVERDOC_RO_PROFILE;
 GRANT CREATE SESSION TO GOVERDOC_RO;
 
--- 2. Schema DBAMV: Empresas, Atendimentos, Prontuários, Perfis e Editor 2.0
+-- 3. Schema DBAMV: Empresas, Atendimentos, Prontuários, Perfis e Editor 2.0
 GRANT SELECT ON DBAMV.MULTI_EMPRESAS               TO GOVERDOC_RO;
 GRANT SELECT ON DBAMV.ATENDIME                     TO GOVERDOC_RO;
 GRANT SELECT ON DBAMV.PRESTADOR                    TO GOVERDOC_RO;
@@ -46,7 +60,7 @@ GRANT SELECT ON DBAMV.ESPECIALID                   TO GOVERDOC_RO;
 GRANT SELECT ON DBAMV.TIP_PRESTA                   TO GOVERDOC_RO;
 GRANT SELECT ON DBAMV.SETOR                        TO GOVERDOC_RO;
 
--- 3. Schema EDITOR: Editor 3.0 (HTML5)
+-- 4. Schema EDITOR: Editor 3.0 (HTML5)
 -- Caso o hospital ainda não possua o schema EDITOR instalado, comente este bloco.
 GRANT SELECT ON EDITOR.EDITOR_DOCUMENTO            TO GOVERDOC_RO;
 GRANT SELECT ON EDITOR.EDITOR_VERSAO_DOCUMENTO     TO GOVERDOC_RO;
@@ -64,14 +78,10 @@ GRANT SELECT ON EDITOR.EDITOR_REGRA_OPERADOR       TO GOVERDOC_RO;
 GRANT SELECT ON EDITOR.EDITOR_REGRA_CAMPO          TO GOVERDOC_RO;
 GRANT SELECT ON EDITOR.EDITOR_REGRA_PROP_VAL       TO GOVERDOC_RO;
 
--- 4. Módulo Opcional de Auditoria de Similaridade (se habilitado no hospital)
--- Leitura de registros clínicos, tipos de documento e localização de leito/unidade:
+-- 5. Módulo de Auditoria de Similaridade (100% Somente Leitura via SELECT)
+-- Conceda estes SELECTs apenas se o módulo de Similaridade estiver habilitado no hospital:
 -- GRANT SELECT ON DBAMV.EDITOR_REGISTRO_CAMPO      TO GOVERDOC_RO; -- Editor 2.0 (V2)
 -- GRANT SELECT ON EDITOR.EDITOR_REGISTRO_CAMPO     TO GOVERDOC_RO; -- Editor 3.0 (V3)
 -- GRANT SELECT ON DBAMV.PW_TIPO_DOCUMENTO          TO GOVERDOC_RO;
 -- GRANT SELECT ON DBAMV.LEITO                      TO GOVERDOC_RO;
 -- GRANT SELECT ON DBAMV.UNID_INT                   TO GOVERDOC_RO;
---
--- Objetos de auditoria no schema configurado (<OWNER>, padrão DBAMV):
--- GRANT SELECT, INSERT, DELETE ON DBAMV.TB_AUDITORIA_SIMILARIDADE TO GOVERDOC_RO;
--- GRANT SELECT ON DBAMV.V_AUDITORIA_COPIA_COLA                    TO GOVERDOC_RO;

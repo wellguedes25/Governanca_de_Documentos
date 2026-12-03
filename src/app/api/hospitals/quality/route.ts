@@ -1,6 +1,7 @@
 ﻿import { NextResponse } from 'next/server';
 import { getData } from '@/lib/storage';
 import { executeQuery } from '@/lib/oracle';
+import { requireAuth } from '@/lib/auth-guard';
 
 const DEFAULT_SLA_QUERY = `
 SELECT 
@@ -31,6 +32,9 @@ GROUP BY
 `;
 
 export async function GET(request: Request) {
+  const auth = await requireAuth();
+  if (auth.errorResponse) return auth.errorResponse;
+
   const { searchParams } = new URL(request.url);
   const hospitalId = searchParams.get('id');
   const version = (searchParams.get('version') || 'V2').toUpperCase();

@@ -8,7 +8,9 @@ import {
   DEMO_BI_ARTIFACTS,
   getDemoBiCatalogDocs,
 } from '@/lib/demo-mock';
+import { biDependencies, ensureDatabaseReady, getDb, isDatabaseConfigured } from '@/db';
 import { BiArtifact, BiCatalogDocOption } from '@/types/bi-dependencies.types';
+import { requireAuth, requireRoles } from '@/lib/auth-guard';
 
 let demoArtifactsMemory: BiArtifact[] | null = null;
 function getDemoArtifacts(): BiArtifact[] {
@@ -51,6 +53,53 @@ function saveStoredArtifacts(artifacts: BiArtifact[]) {
   fs.writeFileSync(BI_DEPS_FILE, JSON.stringify(artifacts, null, 2), 'utf8');
 }
 
+async function getStoredArtifactsAsync(): Promise<BiArtifact[]> {
+  if (!isDatabaseConfigured()) {
+    return getStoredArtifacts();
+  }
+  await ensureDatabaseReady();
+  const db = getDb();
+  const rows = await db.select().from(biDependencies);
+  if (rows.length > 0) {
+    return rows
+      .map((r) => r.payload as unknown as BiArtifact)
+      .sort((a, b) => String(b.atualizadoEm || '').localeCompare(String(a.atualizadoEm || '')));
+  }
+
+  const legacy = getStoredArtifacts();
+  if (legacy.length > 0) {
+    await saveStoredArtifactsAsync(legacy);
+  }
+  return legacy;
+}
+
+async function saveStoredArtifactsAsync(artifacts: BiArtifact[]): Promise<void> {
+  if (!isDatabaseConfigured()) {
+    saveStoredArtifacts(artifacts);
+    return;
+  }
+  await ensureDatabaseReady();
+  const db = getDb();
+  await db.transaction(async (tx) => {
+    await tx.delete(biDependencies);
+    if (artifacts.length > 0) {
+      await tx.insert(biDependencies).values(
+        artifacts.map((a) => ({
+          id: a.id,
+          nome: a.nome,
+          tipo: a.tipo,
+          ferramenta: a.ferramenta,
+          criticidade: a.criticidade,
+          responsavel: a.responsavel,
+          payload: a as unknown as Record<string, unknown>,
+          createdAt: a.criadoEm ? new Date(a.criadoEm) : new Date(),
+          updatedAt: a.atualizadoEm ? new Date(a.atualizadoEm) : new Date(),
+        }))
+      );
+    }
+  });
+}
+
 function readCatalogCache(filePath: string, motor: 'V2' | 'V3'): BiCatalogDocOption[] {
   try {
     if (!fs.existsSync(filePath)) return [];
@@ -73,6 +122,9 @@ function readCatalogCache(filePath: string, motor: 'V2' | 'V3'): BiCatalogDocOpt
 }
 
 export async function GET() {
+  const auth = await requireAuth();
+  if (auth.errorResponse) return auth.errorResponse;
+
   try {
     const storageData = await getData();
     const isDemo = storageData.activeConnectionId === DEMO_CONNECTION_ID;
@@ -85,7 +137,7 @@ export async function GET() {
       });
     }
 
-    const artifacts = getStoredArtifacts();
+    const artifacts = await getStoredArtifactsAsync();
 
     const v3Docs = readCatalogCache(V3_CACHE_FILE, 'V3');
     const v2Docs = readCatalogCache(V2_CACHE_FILE, 'V2');
@@ -110,11 +162,14 @@ export async function GET() {
 }
 
 export async function POST(request: Request) {
+  const auth = await requireRoles(['ADMIN', 'ANALISTA']);
+  if (auth.errorResponse) return auth.errorResponse;
+
   try {
     const body = await request.json();
     const storageData = await getData();
     const isDemo = storageData.activeConnectionId === DEMO_CONNECTION_ID;
-    const artifacts = isDemo ? getDemoArtifacts() : getStoredArtifacts();
+    const artifacts = isDemo ? getDemoArtifacts() : await getStoredArtifactsAsync();
     const now = new Date().toISOString();
 
     if (body.action === 'IMPORT_BATCH' && Array.isArray(body.artifacts)) {
@@ -194,7 +249,7 @@ export async function POST(request: Request) {
       if (isDemo) {
         demoArtifactsMemory = nextList;
       } else {
-        saveStoredArtifacts(nextList);
+        await saveStoredArtifactsAsync(nextList);
       }
       return NextResponse.json({
         artifacts: nextList,
@@ -226,7 +281,7 @@ export async function POST(request: Request) {
     if (isDemo) {
       demoArtifactsMemory = next;
     } else {
-      saveStoredArtifacts(next);
+      await saveStoredArtifactsAsync(next);
     }
     return NextResponse.json({ artifact: newArtifact, artifacts: next }, { status: 201 });
   } catch (err: any) {
@@ -236,6 +291,9 @@ export async function POST(request: Request) {
 }
 
 export async function PUT(request: Request) {
+  const auth = await requireRoles(['ADMIN', 'ANALISTA']);
+  if (auth.errorResponse) return auth.errorResponse;
+
   try {
     const body = await request.json();
     if (!body.id) {
@@ -244,7 +302,7 @@ export async function PUT(request: Request) {
 
     const storageData = await getData();
     const isDemo = storageData.activeConnectionId === DEMO_CONNECTION_ID;
-    const artifacts = isDemo ? getDemoArtifacts() : getStoredArtifacts();
+    const artifacts = isDemo ? getDemoArtifacts() : await getStoredArtifactsAsync();
     const idx = artifacts.findIndex(a => a.id === body.id);
     if (idx === -1) {
       return NextResponse.json({ error: 'Artefato não encontrado.' }, { status: 404 });
@@ -272,7 +330,7 @@ export async function PUT(request: Request) {
     if (isDemo) {
       demoArtifactsMemory = next;
     } else {
-      saveStoredArtifacts(next);
+      await saveStoredArtifactsAsync(next);
     }
 
     return NextResponse.json({ artifact: updated, artifacts: next });
@@ -283,6 +341,9 @@ export async function PUT(request: Request) {
 }
 
 export async function DELETE(request: Request) {
+  const auth = await requireRoles(['ADMIN', 'ANALISTA']);
+  if (auth.errorResponse) return auth.errorResponse;
+
   try {
     const { searchParams } = new URL(request.url);
     const id = searchParams.get('id');
@@ -292,7 +353,7 @@ export async function DELETE(request: Request) {
 
     const storageData = await getData();
     const isDemo = storageData.activeConnectionId === DEMO_CONNECTION_ID;
-    const artifacts = isDemo ? getDemoArtifacts() : getStoredArtifacts();
+    const artifacts = isDemo ? getDemoArtifacts() : await getStoredArtifactsAsync();
     const next = artifacts.filter(a => a.id !== id);
     if (next.length === artifacts.length) {
       return NextResponse.json({ error: 'Artefato não encontrado.' }, { status: 404 });
@@ -301,7 +362,7 @@ export async function DELETE(request: Request) {
     if (isDemo) {
       demoArtifactsMemory = next;
     } else {
-      saveStoredArtifacts(next);
+      await saveStoredArtifactsAsync(next);
     }
     return NextResponse.json({ artifacts: next });
   } catch (err: any) {

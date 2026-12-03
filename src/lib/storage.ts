@@ -1,5 +1,6 @@
 import fs from 'fs';
 import path from 'path';
+import { eq } from 'drizzle-orm';
 import {
   DEMO_CONNECTION,
   DEMO_CONNECTION_ID,
@@ -9,6 +10,8 @@ import {
   DEMO_REPORT_BASE_URL,
 } from './demo-mock';
 import { DEFAULT_SQL_QUERIES } from './default-queries';
+import { encrypt, isEncryptedValue } from './encryption';
+import { appState, ensureDatabaseReady, getDb, isDatabaseConfigured } from '@/db';
 
 const getStoragePaths = () => {
   const root = process.cwd();
@@ -212,7 +215,7 @@ export const INITIAL_DATA: StorageData = {
    AND pa.tp_perfil = 'SIS'
    AND pa.cd_perfil_ambulatorial = :CD_PERFIL
  ORDER BY NVL(pm.nr_ordem, 999999), pm.cd_perfil_modulo, pmp.cd_parametro`,
-  oracleClientPath: 'C:\\orant\\Client\\instantclient_23_0',
+  oracleClientPath: '',
   hospitalsMapping: [],
   kpiQueries: { ...DEFAULT_SQL_QUERIES.kpiQueries },
   kpiQueriesV3: { ...DEFAULT_SQL_QUERIES.kpiQueriesV3 },
@@ -586,103 +589,131 @@ function mergeNonEmptyQueries<T extends Record<string, string>>(saved: Partial<T
   return result;
 }
 
-export async function getData(): Promise<StorageData> {
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+function normalizeStoragePayload(data: any): StorageData {
+  const savedV3Meta = typeof data.docMetadataQueryV3 === 'string' ? data.docMetadataQueryV3 : '';
+  const isLegacyV3Meta =
+    !savedV3Meta ||
+    savedV3Meta.includes('CASE WHEN evd.sn_ativo = 1 THEN 3 ELSE 1 END') ||
+    (savedV3Meta.includes('editor.editor_versao_documento') && !savedV3Meta.toLowerCase().includes('sn_publicado'));
+
+  const savedV2Meta = typeof data.docMetadataQuery === 'string' ? data.docMetadataQuery : '';
+  const isLegacyV2Meta =
+    !savedV2Meta ||
+    (savedV2Meta.includes('ORDER BY Codigo_Documento') && !savedV2Meta.toLowerCase().includes('sn_publicado'));
+
+  const savedProfileDetails = typeof data.ambulatoryProfileDetailsQuery === 'string' ? data.ambulatoryProfileDetailsQuery : '';
+  const isLegacyProfileDetails =
+    !savedProfileDetails ||
+    /INNER\s+JOIN\s+dbamv\.pw_perfil_modulo_parametro/i.test(savedProfileDetails) ||
+    !savedProfileDetails.toLowerCase().includes('nr_ordem');
+
+  const savedProfilesList = typeof data.ambulatoryProfilesQuery === 'string' ? data.ambulatoryProfilesQuery : '';
+  const isLegacyProfilesList =
+    !savedProfilesList ||
+    !savedProfilesList.toLowerCase().includes('empresas_vinculadas') ||
+    !savedProfilesList.toLowerCase().includes('tipos_prestador');
+
+  return withDemoInjected({
+    ...INITIAL_DATA,
+    ...data,
+    activeQueryV3: data.activeQueryV3 || INITIAL_DATA.activeQueryV3,
+    profileQuery: data.profileQuery || INITIAL_DATA.profileQuery,
+    profileQueryV3: data.profileQueryV3 || INITIAL_DATA.profileQueryV3,
+    docMetadataQuery: isLegacyV2Meta ? INITIAL_DATA.docMetadataQuery : savedV2Meta,
+    docMetadataQueryV3: isLegacyV3Meta ? INITIAL_DATA.docMetadataQueryV3 : savedV3Meta,
+    docActionsQueryV3: data.docActionsQueryV3 || INITIAL_DATA.docActionsQueryV3,
+    docRulesQuery: data.docRulesQuery || INITIAL_DATA.docRulesQuery,
+    docRulesQueryV3: data.docRulesQueryV3 || INITIAL_DATA.docRulesQueryV3,
+    kpiQueries: mergeNonEmptyQueries(data.kpiQueries, INITIAL_DATA.kpiQueries),
+    kpiQueriesV3: mergeNonEmptyQueries(data.kpiQueriesV3, INITIAL_DATA.kpiQueriesV3!),
+    analyticQueries: mergeNonEmptyQueries(data.analyticQueries, INITIAL_DATA.analyticQueries),
+    analyticQueriesV3: mergeNonEmptyQueries(data.analyticQueriesV3, INITIAL_DATA.analyticQueriesV3!),
+    hospitalQueries: mergeNonEmptyQueries(data.hospitalQueries, INITIAL_DATA.hospitalQueries!),
+    hospitalQueriesV3: mergeNonEmptyQueries(data.hospitalQueriesV3, INITIAL_DATA.hospitalQueriesV3!),
+    ambulatoryProfilesQuery: isLegacyProfilesList ? INITIAL_DATA.ambulatoryProfilesQuery : savedProfilesList,
+    ambulatoryProfileDetailsQuery: isLegacyProfileDetails ? INITIAL_DATA.ambulatoryProfileDetailsQuery : savedProfileDetails,
+    enabledQueries: {
+      ...INITIAL_DATA.enabledQueries,
+      ...(data.enabledQueries || {})
+    },
+    cardSettings: data.cardSettings || {},
+    customCards: data.customCards || [],
+    docMappings: (data.docMappings || INITIAL_DATA.docMappings)
+      .map((m: DocMapping) => ({
+        ...m,
+        fields: m.fields.map((f: FieldMapping | string) => typeof f === 'string' ? { id: f, name: f } : f)
+      }))
+      .filter((m: DocMapping) => !isDemoDocMapping(m)),
+    reportBaseUrl:
+      data.reportBaseUrl && data.reportBaseUrl !== DEMO_REPORT_BASE_URL
+        ? data.reportBaseUrl
+        : INITIAL_DATA.reportBaseUrl,
+    similarityQuery: data.similarityQuery || INITIAL_DATA.similarityQuery,
+    auditDays: data.auditDays !== undefined ? Number(data.auditDays) : INITIAL_DATA.auditDays,
+    auditDocId:
+      data.auditDocId !== undefined && data.auditDocId !== DEMO_AUDIT_DOC_ID
+        ? data.auditDocId
+        : INITIAL_DATA.auditDocId
+  });
+}
+
+function readLegacyStorageFile(): Record<string, unknown> | null {
   const { storageFile } = getStoragePaths();
-  ensureDataDir();
-
-  if (!fs.existsSync(storageFile)) {
-    return withDemoInjected(INITIAL_DATA);
-  }
-  
-  const fileContent = fs.readFileSync(storageFile, 'utf-8');
+  if (!fs.existsSync(storageFile)) return null;
   try {
-    const data = JSON.parse(fileContent);
-    const savedV3Meta = typeof data.docMetadataQueryV3 === 'string' ? data.docMetadataQueryV3 : '';
-    const isLegacyV3Meta =
-      !savedV3Meta ||
-      savedV3Meta.includes('CASE WHEN evd.sn_ativo = 1 THEN 3 ELSE 1 END') ||
-      (savedV3Meta.includes('editor.editor_versao_documento') && !savedV3Meta.toLowerCase().includes('sn_publicado'));
-
-    const savedV2Meta = typeof data.docMetadataQuery === 'string' ? data.docMetadataQuery : '';
-    const isLegacyV2Meta =
-      !savedV2Meta ||
-      (savedV2Meta.includes('ORDER BY Codigo_Documento') && !savedV2Meta.toLowerCase().includes('sn_publicado'));
-
-    const savedProfileDetails = typeof data.ambulatoryProfileDetailsQuery === 'string' ? data.ambulatoryProfileDetailsQuery : '';
-    const isLegacyProfileDetails =
-      !savedProfileDetails ||
-      /INNER\s+JOIN\s+dbamv\.pw_perfil_modulo_parametro/i.test(savedProfileDetails) ||
-      !savedProfileDetails.toLowerCase().includes('nr_ordem');
-
-    const savedProfilesList = typeof data.ambulatoryProfilesQuery === 'string' ? data.ambulatoryProfilesQuery : '';
-    const isLegacyProfilesList =
-      !savedProfilesList ||
-      !savedProfilesList.toLowerCase().includes('empresas_vinculadas') ||
-      !savedProfilesList.toLowerCase().includes('tipos_prestador');
-
-    return withDemoInjected({
-      ...INITIAL_DATA,
-      ...data,
-      activeQueryV3: data.activeQueryV3 || INITIAL_DATA.activeQueryV3,
-      profileQuery: data.profileQuery || INITIAL_DATA.profileQuery,
-      profileQueryV3: data.profileQueryV3 || INITIAL_DATA.profileQueryV3,
-      docMetadataQuery: isLegacyV2Meta ? INITIAL_DATA.docMetadataQuery : savedV2Meta,
-      docMetadataQueryV3: isLegacyV3Meta ? INITIAL_DATA.docMetadataQueryV3 : savedV3Meta,
-      docActionsQueryV3: data.docActionsQueryV3 || INITIAL_DATA.docActionsQueryV3,
-      docRulesQuery: data.docRulesQuery || INITIAL_DATA.docRulesQuery,
-      docRulesQueryV3: data.docRulesQueryV3 || INITIAL_DATA.docRulesQueryV3,
-      kpiQueries: mergeNonEmptyQueries(data.kpiQueries, INITIAL_DATA.kpiQueries),
-      kpiQueriesV3: mergeNonEmptyQueries(data.kpiQueriesV3, INITIAL_DATA.kpiQueriesV3!),
-      analyticQueries: mergeNonEmptyQueries(data.analyticQueries, INITIAL_DATA.analyticQueries),
-      analyticQueriesV3: mergeNonEmptyQueries(data.analyticQueriesV3, INITIAL_DATA.analyticQueriesV3!),
-      hospitalQueries: mergeNonEmptyQueries(data.hospitalQueries, INITIAL_DATA.hospitalQueries!),
-      hospitalQueriesV3: mergeNonEmptyQueries(data.hospitalQueriesV3, INITIAL_DATA.hospitalQueriesV3!),
-      ambulatoryProfilesQuery: isLegacyProfilesList ? INITIAL_DATA.ambulatoryProfilesQuery : savedProfilesList,
-      ambulatoryProfileDetailsQuery: isLegacyProfileDetails ? INITIAL_DATA.ambulatoryProfileDetailsQuery : savedProfileDetails,
-      enabledQueries: {
-        ...INITIAL_DATA.enabledQueries,
-        ...(data.enabledQueries || {})
-      },
-      cardSettings: data.cardSettings || {},
-      customCards: data.customCards || [],
-      docMappings: (data.docMappings || INITIAL_DATA.docMappings)
-        .map((m: DocMapping) => ({
-          ...m,
-          fields: m.fields.map((f: FieldMapping | string) => typeof f === 'string' ? { id: f, name: f } : f)
-        }))
-        .filter((m: DocMapping) => !isDemoDocMapping(m)),
-      reportBaseUrl:
-        data.reportBaseUrl && data.reportBaseUrl !== DEMO_REPORT_BASE_URL
-          ? data.reportBaseUrl
-          : INITIAL_DATA.reportBaseUrl,
-      similarityQuery: data.similarityQuery || INITIAL_DATA.similarityQuery,
-      auditDays: data.auditDays !== undefined ? Number(data.auditDays) : INITIAL_DATA.auditDays,
-      auditDocId:
-        data.auditDocId !== undefined && data.auditDocId !== DEMO_AUDIT_DOC_ID
-          ? data.auditDocId
-          : INITIAL_DATA.auditDocId
-    });
+    const fileContent = fs.readFileSync(storageFile, 'utf-8');
+    return JSON.parse(fileContent) as Record<string, unknown>;
   } catch (e) {
     console.error('[Storage] Erro ao parsear storage.json:', e);
-    return withDemoInjected(INITIAL_DATA);
+    return null;
   }
 }
 
-import { encrypt } from './encryption';
+export async function getData(): Promise<StorageData> {
+  if (isDatabaseConfigured()) {
+    await ensureDatabaseReady();
+    const db = getDb();
+    const rows = await db
+      .select()
+      .from(appState)
+      .where(eq(appState.key, 'storage'))
+      .limit(1);
 
-export async function saveData(data: StorageData) {
-  const { storageFile } = getStoragePaths();
+    if (rows.length > 0 && rows[0].payload) {
+      return normalizeStoragePayload(rows[0].payload);
+    }
+
+    const legacy = readLegacyStorageFile();
+    if (legacy) {
+      const normalized = normalizeStoragePayload(legacy);
+      await saveData(normalized);
+      return normalized;
+    }
+
+    return withDemoInjected(INITIAL_DATA);
+  }
+
   ensureDataDir();
-  
-  // Clone data to avoid mutating the in-memory object directly
-  const dataToSave = JSON.parse(JSON.stringify(data));
+  const legacy = readLegacyStorageFile();
+  if (!legacy) {
+    return withDemoInjected(INITIAL_DATA);
+  }
+  return normalizeStoragePayload(legacy);
+}
+
+function prepareStorageForSave(
+  data: StorageData,
+  existingData?: Record<string, unknown> | null
+): StorageData {
+  const dataToSave: StorageData = JSON.parse(JSON.stringify(data));
   if (dataToSave.connections) {
     // Keep built-in sandbox connection virtual so it is never persisted as a real credential
     dataToSave.connections = dataToSave.connections.filter(
       (conn: DbConnection) => conn.id !== DEMO_CONNECTION_ID
     );
     dataToSave.connections.forEach((conn: DbConnection) => {
-      if (conn.password && !conn.password.startsWith('encrypted:')) {
+      if (conn.password && !isEncryptedValue(conn.password)) {
         conn.password = encrypt(conn.password);
       }
     });
@@ -706,36 +737,75 @@ export async function saveData(data: StorageData) {
     dataToSave.reportBaseUrl = '';
   }
 
-  // Never overwrite real hospital/doc configurations on disk with virtual sandbox defaults
-  if (dataToSave.activeConnectionId === DEMO_CONNECTION_ID && fs.existsSync(storageFile)) {
-    try {
-      const existingOnDisk = JSON.parse(fs.readFileSync(storageFile, 'utf-8'));
-      if (Array.isArray(existingOnDisk.hospitalsMapping)) {
-        dataToSave.hospitalsMapping = existingOnDisk.hospitalsMapping;
-      }
-      if (Array.isArray(existingOnDisk.docMappings)) {
-        dataToSave.docMappings = existingOnDisk.docMappings;
-      }
-      if (existingOnDisk.auditDays !== undefined) {
-        dataToSave.auditDays = existingOnDisk.auditDays;
-      }
-      if (existingOnDisk.auditDocId !== undefined) {
-        dataToSave.auditDocId = existingOnDisk.auditDocId;
-      }
-      if (existingOnDisk.auditSchemaOwner !== undefined) {
-        dataToSave.auditSchemaOwner = existingOnDisk.auditSchemaOwner;
-      }
-      if (existingOnDisk.reportBaseUrl !== undefined) {
-        dataToSave.reportBaseUrl = existingOnDisk.reportBaseUrl;
-      }
-      if (Array.isArray(existingOnDisk.customCards)) {
-        dataToSave.customCards = existingOnDisk.customCards;
-      }
-    } catch {
-      // Ignore parse error if existing file is corrupted
+  // Never overwrite real hospital/doc configurations on disk/DB with virtual sandbox defaults
+  if (dataToSave.activeConnectionId === DEMO_CONNECTION_ID && existingData) {
+    if (Array.isArray(existingData.hospitalsMapping)) {
+      dataToSave.hospitalsMapping = existingData.hospitalsMapping as HospitalMapping[];
+    }
+    if (Array.isArray(existingData.docMappings)) {
+      dataToSave.docMappings = existingData.docMappings as DocMapping[];
+    }
+    if (existingData.auditDays !== undefined) {
+      dataToSave.auditDays = Number(existingData.auditDays);
+    }
+    if (existingData.auditDocId !== undefined) {
+      dataToSave.auditDocId = existingData.auditDocId as string | number;
+    }
+    if (existingData.auditSchemaOwner !== undefined) {
+      dataToSave.auditSchemaOwner = String(existingData.auditSchemaOwner);
+    }
+    if (existingData.reportBaseUrl !== undefined) {
+      dataToSave.reportBaseUrl = String(existingData.reportBaseUrl);
+    }
+    if (Array.isArray(existingData.customCards)) {
+      dataToSave.customCards = existingData.customCards as CustomCard[];
     }
   }
 
+  return dataToSave;
+}
+
+export async function saveData(data: StorageData) {
+  if (isDatabaseConfigured()) {
+    await ensureDatabaseReady();
+    const db = getDb();
+    let existingPayload: Record<string, unknown> | null = null;
+    if (data.activeConnectionId === DEMO_CONNECTION_ID) {
+      const existingRows = await db
+        .select()
+        .from(appState)
+        .where(eq(appState.key, 'storage'))
+        .limit(1);
+      existingPayload = existingRows[0]?.payload ?? null;
+    }
+
+    const dataToSave = prepareStorageForSave(data, existingPayload);
+    await db
+      .insert(appState)
+      .values({
+        key: 'storage',
+        payload: dataToSave as unknown as Record<string, unknown>,
+        updatedAt: new Date(),
+      })
+      .onConflictDoUpdate({
+        target: appState.key,
+        set: {
+          payload: dataToSave as unknown as Record<string, unknown>,
+          updatedAt: new Date(),
+        },
+      });
+    return;
+  }
+
+  const { storageFile } = getStoragePaths();
+  ensureDataDir();
+
+  let existingOnDisk: Record<string, unknown> | null = null;
+  if (data.activeConnectionId === DEMO_CONNECTION_ID && fs.existsSync(storageFile)) {
+    existingOnDisk = readLegacyStorageFile();
+  }
+
+  const dataToSave = prepareStorageForSave(data, existingOnDisk);
   fs.writeFileSync(storageFile, JSON.stringify(dataToSave, null, 2));
 }
 

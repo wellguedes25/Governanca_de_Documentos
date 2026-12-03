@@ -2,7 +2,12 @@ import { NextResponse } from 'next/server';
 import { getData } from '@/lib/storage';
 import { executeQuery, testConnection } from '@/lib/oracle';
 import { normalizePeriodFilter } from '@/lib/period';
-import { sanitizeAuditOwner, type EditorEngineVersion } from '@/lib/similarity';
+import { type EditorEngineVersion } from '@/lib/similarity';
+import { requireAuth } from '@/lib/auth-guard';
+import { canViewClinicalText } from '@/lib/rbac';
+import { isDemoConnection } from '@/lib/demo-mock';
+import { querySimilarityResults } from '@/lib/similarity-store';
+import { extractClientIp, recordAuditLog } from '@/lib/audit-log';
 
 function buildSimilarityCompareSql(engine: EditorEngineVersion): string {
   const isV3 = engine !== 'V2';
@@ -207,6 +212,9 @@ function validateSafeSqlQuery(sql: string): { safe: boolean; reason?: string } {
 }
 
 export async function POST(request: Request) {
+  const auth = await requireAuth();
+  if (auth.errorResponse) return auth.errorResponse;
+
   const body = await request.json();
   const data = await getData();
 
@@ -317,9 +325,35 @@ export async function POST(request: Request) {
     } else if (body.query === 'AMBULATORY_PROFILE_DETAILS') {
       sql = data.ambulatoryProfileDetailsQuery;
     } else if (body.query === 'SIMILARIDADE' || body.query === 'SIMILARITY_SEARCH') {
-      const owner = sanitizeAuditOwner(data.auditSchemaOwner);
-      const hasEmpresaFilter = Boolean(body.params?.CD_EMPRESA);
-      const empresaClause = hasEmpresaFilter ? 'AND ATE.CD_MULTI_EMPRESA = :CD_EMPRESA' : '';
+      if (!isDemoConnection(connection)) {
+        const rawParams = body.params && typeof body.params === 'object' ? body.params : {};
+        const cdDocumento = Number(rawParams.CD_DOCUMENTO);
+        const identificador = String(rawParams.IDENTIFICADOR || '').trim();
+        const dataIni = String(rawParams.DATA_INI || '').trim();
+        const dataFim = String(rawParams.DATA_FIM || '').trim();
+        const cdEmpresa =
+          rawParams.CD_EMPRESA !== undefined && rawParams.CD_EMPRESA !== null && rawParams.CD_EMPRESA !== ''
+            ? Number(rawParams.CD_EMPRESA)
+            : null;
+
+        if (!cdDocumento || !identificador || !dataIni || !dataFim) {
+          return NextResponse.json(
+            { error: 'Informe documento, identificador e período para consultar a similaridade.' },
+            { status: 400 }
+          );
+        }
+
+        const localRows = await querySimilarityResults({
+          connectionId: connection.id,
+          engine: body.version === 'V2' || body.version === 'V3' ? body.version : undefined,
+          cdDocumento,
+          identificador,
+          dataIni,
+          dataFim,
+          cdEmpresa,
+        });
+        return NextResponse.json({ rows: localRows, cached: false, source: 'app-db' });
+      }
       sql = `
         SELECT
             A.CD_ATENDIMENTO AS ATENDIMENTO,
@@ -332,23 +366,17 @@ export async function POST(request: Request) {
             P.NM_PRESTADOR AS NOME_PRESTADOR,
             A.LEITO,
             A.UNIDADE,
-            A.GRAU_SIMILARIDADE AS SCORE,
-            ATE.CD_MULTI_EMPRESA AS CD_EMPRESA,
-            ME.DS_MULTI_EMPRESA AS NOME_EMPRESA
-        FROM ${owner}.TB_AUDITORIA_SIMILARIDADE A
-        LEFT JOIN DBAMV.PRESTADOR P
-          ON P.CD_PRESTADOR = A.CD_PRESTADOR
-        LEFT JOIN DBAMV.ATENDIME ATE
-          ON ATE.CD_ATENDIMENTO = A.CD_ATENDIMENTO
-        LEFT JOIN DBAMV.MULTI_EMPRESAS ME
-          ON ME.CD_MULTI_EMPRESA = ATE.CD_MULTI_EMPRESA
-        WHERE A.CD_DOCUMENTO = :CD_DOCUMENTO
-          AND UPPER(A.IDENTIFICADOR_FILTRO) = UPPER(:IDENTIFICADOR)
-          AND A.DH_FECHAMENTO BETWEEN TO_DATE(:DATA_INI, 'YYYY-MM-DD') AND TO_DATE(:DATA_FIM, 'YYYY-MM-DD') + 1
-          ${empresaClause}
-        ORDER BY A.CD_ATENDIMENTO DESC, A.DH_FECHAMENTO DESC
+            A.GRAU_SIMILARIDADE AS SCORE
+        FROM DEMO.TB_AUDITORIA_SIMILARIDADE A
+        LEFT JOIN DBAMV.PRESTADOR P ON P.CD_PRESTADOR = A.CD_PRESTADOR
       `;
     } else if (body.query === 'SIMILARITY_COMPARE') {
+      if (!canViewClinicalText(auth.session.role)) {
+        return NextResponse.json(
+          { error: 'Seu perfil não possui permissão para visualizar conteúdos clínicos de prontuário.' },
+          { status: 403 }
+        );
+      }
       const targetEngine: EditorEngineVersion = body.version === 'V2' ? 'V2' : 'V3';
       sql = buildSimilarityCompareSql(targetEngine);
     } else if (body.query === 'DOCUMENTOS' || body.query === 'V3' || body.query === 'V2') {
@@ -365,8 +393,14 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: 'Query SQL não encontrada.' }, { status: 400 });
     }
 
-    // Se for query personalizada dinâmica do cliente, submeter à trava de segurança
+    // Se for query personalizada dinâmica do cliente, exigir perfil ADMIN e submeter à trava de segurança
     if (!isPredefined) {
+      if (auth.session.role !== 'ADMIN') {
+        return NextResponse.json(
+          { error: 'Execução de consultas SQL personalizadas é restrita a administradores.' },
+          { status: 403 }
+        );
+      }
       const validation = validateSafeSqlQuery(sql);
       if (!validation.safe) {
         console.warn(`[Security Alert] Query bloqueada em /api/oracle/execute: ${validation.reason}`);
@@ -429,8 +463,38 @@ export async function POST(request: Request) {
           // Ignore fallback errors when primary engine succeeded with 0 rows
         }
       }
+
+      await recordAuditLog({
+        userId: auth.session.userId,
+        username: auth.session.username,
+        role: auth.session.role,
+        ipAddress: extractClientIp(request),
+        action: 'VIEW_CLINICAL_TEXT',
+        resourceType: 'DOCUMENTO_CLINICO',
+        resourceRef: `ATENDIMENTO:${compareBinds.CD_ATENDIMENTO}|DOC:${compareBinds.CD_DOCUMENTO}|CAMPO:${compareBinds.IDENTIFICADOR}`,
+        reason:
+          typeof body.reason === 'string' && body.reason.trim()
+            ? body.reason.trim().slice(0, 300)
+            : null,
+        metadata: {
+          version: body.version || 'V3',
+          rowsReturned: rows.length,
+        },
+      });
     } else {
       rows = await executeQuery(connection, sql, binds, { ttlSeconds, forceRefresh, period });
+      if (!isPredefined) {
+        await recordAuditLog({
+          userId: auth.session.userId,
+          username: auth.session.username,
+          role: auth.session.role,
+          ipAddress: extractClientIp(request),
+          action: 'SQL_EXECUTE',
+          resourceType: 'ORACLE_SQL',
+          resourceRef: sql.trim().slice(0, 200),
+          metadata: { rowsReturned: rows.length },
+        });
+      }
     }
     return NextResponse.json({ rows, cached: !forceRefresh });
   } catch (err: any) {

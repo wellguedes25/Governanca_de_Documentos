@@ -1,3 +1,4 @@
+import fs from 'fs';
 import util from 'util';
 import { getData, saveData, DbConnection, HospitalMapping } from './storage';
 import { decrypt } from './encryption';
@@ -19,7 +20,15 @@ export async function loadOracleDb(): Promise<any> {
     // Carrega driver nativo sob demanda para evitar erro em ambientes sem Oracle ou no Modo Demonstração
     // @ts-expect-error - oracledb types may not be fully resolved in build env
     const mod = await import('oracledb');
-    cachedOracleDb = (mod as any)?.default ?? mod;
+    const instance = (mod as any)?.default ?? mod;
+    if (instance?.CLOB && Array.isArray(instance.fetchAsString)) {
+      if (!instance.fetchAsString.includes(instance.CLOB)) {
+        instance.fetchAsString = [...instance.fetchAsString, instance.CLOB];
+      }
+    } else if (instance?.CLOB) {
+      instance.fetchAsString = [instance.CLOB];
+    }
+    cachedOracleDb = instance;
   }
   return cachedOracleDb;
 }
@@ -132,17 +141,26 @@ async function initOracle() {
     try {
       const oracledb = await loadOracleDb();
       const data = await getData();
-      const libDir = process.env.ORACLE_CLIENT_PATH || data.oracleClientPath;
+      const configuredLibDir = (process.env.ORACLE_CLIENT_PATH || data.oracleClientPath || '').trim();
+      const forceThickMode = process.env.ORACLE_THICK_MODE === 'true';
+      const shouldUseThick = forceThickMode || (configuredLibDir.length > 0 && fs.existsSync(configuredLibDir));
 
-      if (!libDir) {
-        console.error('❌ Oracle Client Path is not defined in storage.');
+      if (!shouldUseThick) {
+        globalThis.clientInitialized = true;
+        console.log('✅ Oracle Driver pronto em Thin Mode (node-oracledb v6 — sem Instant Client obrigatório).');
         return;
       }
 
-      console.log(`Attempting to initialize Oracle Client (v5 Thick) with libDir: ${libDir}`);
-      oracledb.initOracleClient({ libDir });
+      if (forceThickMode && (!configuredLibDir || !fs.existsSync(configuredLibDir))) {
+        throw new Error(
+          `ORACLE_THICK_MODE=true exige um Instant Client válido em ORACLE_CLIENT_PATH (caminho atual: "${configuredLibDir || 'não definido'}").`
+        );
+      }
+
+      console.log(`Attempting to initialize Oracle Client (Thick Mode) with libDir: ${configuredLibDir}`);
+      oracledb.initOracleClient({ libDir: configuredLibDir });
       globalThis.clientInitialized = true;
-      console.log('✅ Oracle Client initialized successfully (Thick Mode v5).');
+      console.log('✅ Oracle Client initialized successfully (Thick Mode).');
     } catch (err) {
       const error = err as Error;
       // NJS-011 / NJS-077: já inicializado em hot-reloads — comportamento esperado

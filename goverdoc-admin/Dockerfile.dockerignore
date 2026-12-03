@@ -1,0 +1,12 @@
+*
+!goverdoc-admin/
+goverdoc-admin/node_modules
+goverdoc-admin/.next
+goverdoc-admin/.env*
+!goverdoc-admin/.env.example
+!docker-compose.enterprise.yml
+!SQL/
+!SQL/00_grants_minimos_governanca_mv.sql
+!docs/
+!docs/GUIA_IMPLANTACAO_HOSPITALAR.md
+!docs/trust-pack/

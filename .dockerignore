@@ -10,3 +10,4 @@ data/*.bak
 scratch
 *.log
 *.tsbuildinfo
+goverdoc-admin

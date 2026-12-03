@@ -56,3 +56,4 @@ Após subir, acesse **`http://localhost:3000`**, autentique-se com `admin` (usan
 | [**Trust Pack — Roteiro de POC Hospitalar**](docs/trust-pack/ROTEIRO_POC_HOSPITALAR.md) | Guia de avaliação (15–30 dias) no servidor do hospital + checklist de emissão do Kit POC |
 | [**Trust Pack — RIPD LGPD & ANVISA**](docs/trust-pack/TEMPLATE_RIPD_LGPD_E_ENQUADRAMENTO_ANVISA.md) | Template RIPD (Art. 38), enquadramento não-SaMD (RDC 657/2022) e cláusulas DPA |
 | [**Trust Pack — INPI & Licenças Ed25519**](docs/trust-pack/CHECKLIST_REGISTRO_INPI_E_COMERCIALIZACAO.md) | Registro e-INPI, marcas NCL 09/42 e emissão offline com `scripts/license-cli.mjs` |
+| [**Goverdoc Admin (Control Plane)**](goverdoc-admin/README.md) | Portal isolado do fornecedor para clientes, emissão Ed25519 e geração de Kits Turnkey (`.zip`) |

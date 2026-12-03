@@ -53,5 +53,6 @@ Após subir, acesse **`http://localhost:3000`**, autentique-se com `admin` (usan
 | [**Guia de Implantação Hospitalar**](docs/GUIA_IMPLANTACAO_HOSPITALAR.md) | Passo a passo para Linux/Windows/Enterprise, onboarding em 5 minutos, backup e troubleshooting Oracle |
 | [**Script Oracle Read-Only**](SQL/00_grants_minimos_governanca_mv.sql) | Grants mínimos `SELECT` para `DBAMV` e `EDITOR` + `GOVERDOC_RO_PROFILE` |
 | [**Trust Pack — Segurança & Arquitetura**](docs/trust-pack/DOSSIE_SEGURANCA_E_ARQUITETURA.md) | Dossiê executivo para CISO, InfoSec e DBA Oracle |
+| [**Trust Pack — Roteiro de POC Hospitalar**](docs/trust-pack/ROTEIRO_POC_HOSPITALAR.md) | Guia de avaliação (15–30 dias) no servidor do hospital + checklist de emissão do Kit POC |
 | [**Trust Pack — RIPD LGPD & ANVISA**](docs/trust-pack/TEMPLATE_RIPD_LGPD_E_ENQUADRAMENTO_ANVISA.md) | Template RIPD (Art. 38), enquadramento não-SaMD (RDC 657/2022) e cláusulas DPA |
 | [**Trust Pack — INPI & Licenças Ed25519**](docs/trust-pack/CHECKLIST_REGISTRO_INPI_E_COMERCIALIZACAO.md) | Registro e-INPI, marcas NCL 09/42 e emissão offline com `scripts/license-cli.mjs` |

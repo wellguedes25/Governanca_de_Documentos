@@ -25,7 +25,7 @@ export const getVal = (row: any, key: string) => {
 };
 
 /**
- * Formata data e hora no padrão DD/MM/YYYY HH24:MI:SS
+ * Formata data e hora no padrão DD/MM/YYYY HH24:MI:SS (UTC±X)
  */
 export function formatDateTime(val: any): string {
   if (val === undefined || val === null || val === '') return '—';
@@ -43,7 +43,13 @@ export function formatDateTime(val: any): string {
   const minutes = pad(d.getMinutes());
   const seconds = pad(d.getSeconds());
 
-  return `${day}/${month}/${year} ${hours}:${minutes}:${seconds}`;
+  const offsetMinutes = -d.getTimezoneOffset();
+  const sign = offsetMinutes >= 0 ? '+' : '-';
+  const absHours = Math.floor(Math.abs(offsetMinutes) / 60);
+  const absMins = Math.abs(offsetMinutes) % 60;
+  const tzLabel = absMins > 0 ? `UTC${sign}${absHours}:${pad(absMins)}` : `UTC${sign}${absHours}`;
+
+  return `${day}/${month}/${year} ${hours}:${minutes}:${seconds} (${tzLabel})`;
 }
 
 /**

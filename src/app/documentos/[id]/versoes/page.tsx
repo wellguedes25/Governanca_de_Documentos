@@ -281,11 +281,11 @@ function DocumentVersionsContent({ docId }: { docId: string }) {
         <div className="min-w-0 space-y-2">
           <div className="flex flex-wrap items-center gap-2">
             <Link
-              href="/documentos"
+              href={`/documentos?docId=${encodeURIComponent(docId)}`}
               className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full sylva-pill text-xs font-semibold text-[var(--foreground-secondary)] hover:text-[var(--foreground)] transition-colors"
             >
               <ArrowLeft size={13} />
-              <span>Catálogo</span>
+              <span>Voltar ao Documento #{docId}</span>
             </Link>
 
             <span className="px-2.5 py-0.5 rounded-full text-[10.5px] font-mono font-bold bg-[var(--accent)] text-[var(--accent-ink)] border border-[var(--tint-olive-border)]">

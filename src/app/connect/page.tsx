@@ -2,6 +2,7 @@
 
 import { useState, useEffect, Suspense } from 'react';
 import Image from 'next/image';
+import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
 import {
   Database,
@@ -650,6 +651,18 @@ function ConnectPageContent() {
                       )}
                     </Button>
 
+                    <p className="text-[11px] text-center text-[var(--muted)] leading-relaxed pt-1">
+                      Ao autenticar ou explorar a demonstração, você concorda com os{' '}
+                      <Link href="/termos" className="text-[var(--foreground)] underline hover:text-[var(--accent-ink)]">
+                        Termos de Uso
+                      </Link>{' '}
+                      e a{' '}
+                      <Link href="/privacidade" className="text-[var(--foreground)] underline hover:text-[var(--accent-ink)]">
+                        Política de Privacidade (LGPD)
+                      </Link>
+                      .
+                    </p>
+
                     {oidcEnabled && (
                       <div className="pt-1">
                         <a
@@ -1085,7 +1098,7 @@ function ConnectPageContent() {
           </div>
 
           {/* Rodapé informativo */}
-          <div className="mt-5 flex flex-wrap items-center justify-center gap-4 text-[11px] text-[var(--muted)]">
+          <div className="mt-5 flex flex-wrap items-center justify-center gap-x-4 gap-y-2 text-[11px] text-[var(--muted)]">
             <span className="flex items-center gap-1.5">
               <span className="w-1.5 h-1.5 rounded-full bg-[var(--lime)]"></span>
               Sessão Criptografada AES-256
@@ -1094,6 +1107,14 @@ function ConnectPageContent() {
             <span>Política SQL Read-Only</span>
             <span>•</span>
             <span>Governança Clínica MV</span>
+            <span>•</span>
+            <Link href="/privacidade" className="underline hover:text-[var(--foreground)] transition-colors">
+              Política de Privacidade
+            </Link>
+            <span>•</span>
+            <Link href="/termos" className="underline hover:text-[var(--foreground)] transition-colors">
+              Termos de Uso
+            </Link>
           </div>
         </div>
       </div>

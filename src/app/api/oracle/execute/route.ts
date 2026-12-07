@@ -377,6 +377,13 @@ export async function POST(request: Request) {
           { status: 403 }
         );
       }
+      const compareReason = typeof body.reason === 'string' ? body.reason.trim() : '';
+      if (compareReason.length < 5) {
+        return NextResponse.json(
+          { error: 'Informe o motivo/justificativa (mínimo de 5 caracteres) para revelar o conteúdo clínico.' },
+          { status: 400 }
+        );
+      }
       const targetEngine: EditorEngineVersion = body.version === 'V2' ? 'V2' : 'V3';
       sql = buildSimilarityCompareSql(targetEngine);
     } else if (body.query === 'DOCUMENTOS' || body.query === 'V3' || body.query === 'V2') {

@@ -125,3 +125,26 @@ Restrita a usuários **`ADMIN`**, consolida em 6 abas toda a administração do 
 4. **Instituições (MV)**: consulta dinâmica em `DBAMV.MULTI_EMPRESAS` para ativar hospitais e definir siglas exibidas nas colunas.
 5. **Parâmetros & Report Web**: URL base de visualização de laudos PDF do MV, janela em dias (`auditDays`), documento foco e **Schema / Owner de Auditoria** (`DBAMV` ou schema customizado do hospital) com gerador integrado de Script DDL.
 6. **Usuários & Acesso**: gestão completa de contas (`ADMIN` e `ANALISTA`), senhas e ativação/bloqueio de usuários.
+
+
+---
+
+## Conformidade LGPD Pública e Fluxos Auditáveis (Dez/2026)
+
+- **Transparência na entrada (`/connect`, `/privacidade`, `/termos`):** Visitantes e avaliadores acessam em 1 clique a Política de Privacidade (controlador, finalidades, bases legais, prazos de retenção por tipo de dado, direitos do titular, canal do DPO e procedimento de incidentes) e os Termos de Uso sem necessidade de login prévio.
+- **Revelação clínica auditada com motivo obrigatório:** Na auditoria de similaridade (`/similaridade`), o desbloqueio do texto clínico permanece oculto por padrão e só é liberado após o preenchimento obrigatório de justificativa (mínimo 5 caracteres), validada tanto na interface quanto na API antes do registro na trilha LGPD.
+- **Comparação de versões com retorno ao documento:** Ao sair da comparação (`/documentos/[id]/versoes`), o usuário retorna diretamente ao catálogo com o modal de detalhes do documento reaberto.
+
+### Usabilidade e Confiança Operacional (P1)
+- **Busca Global (`⌘K`):** Exibe apenas os módulos compatíveis com o perfil autenticado.
+- **Acesso ao Catálogo:** Botão na barra superior alterado para `Catálogo` com ícone documental (sem sinal de criação `+`).
+- **Consistência de Datas e Gráficos:** Datas em formato local único com fuso explícito em tabela e cards; gráfico Top 10 exibe os nomes dos modelos clínicos.
+- **Compartilhamento de Filtros:** Períodos selecionados (`days` ou intervalo `startDate`/`endDate`) permanecem na URL ao recarregar ou compartilhar links.
+
+### Polimento de Experiência e Resiliência (P2)
+- **Visualização Mobile (360px):** Cabeçalho compacto sem truncamento no meio da palavra e exibição automática em cards no Catálogo de Documentos em telas estreitas.
+- **Gráficos Comparativos:** Exibição de aviso explicativo quando houver menos de 3 pontos no recorte.
+- **Erros em Português com Nova Tentativa:** Falhas de comunicação são apresentadas em português simples com botão direto de `Tentar novamente`.
+
+### Hierarquia Visual no Painel e Catálogo (D-4)
+- **Organização por Seções:** Painel e Catálogo separam claramente indicadores principais, análise comparativa e blocos operacionais secundários com espaçamento consistente.

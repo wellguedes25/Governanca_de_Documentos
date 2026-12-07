@@ -98,3 +98,42 @@ export function formatDatabaseError(rawError: unknown): FriendlyErrorInfo {
     technicalDetails: errorStr,
   };
 }
+
+/**
+ * Converte mensagens técnicas ou de rede em inglês (ex.: "Failed to fetch")
+ * para português claro e amigável ao usuário final.
+ */
+export function formatFriendlyErrorMessage(
+  rawError: unknown,
+  fallback = 'Não foi possível carregar os dados no momento. Tente novamente.'
+): string {
+  const raw =
+    typeof rawError === 'string'
+      ? rawError
+      : rawError instanceof Error
+        ? rawError.message
+        : '';
+  const trimmed = raw.trim();
+  if (!trimmed) return fallback;
+
+  const lower = trimmed.toLowerCase();
+  if (
+    lower.includes('failed to fetch') ||
+    lower.includes('networkerror') ||
+    lower.includes('load failed') ||
+    lower.includes('network request failed') ||
+    lower.includes('err_network')
+  ) {
+    return 'Falha de comunicação com o servidor. Verifique sua conexão e tente novamente.';
+  }
+  if (lower.includes('aborted') || lower.includes('aborterror') || lower.includes('timeout')) {
+    return 'A solicitação demorou mais que o esperado e foi interrompida. Tente novamente.';
+  }
+  if (lower.includes('unexpected token') || lower.includes('json')) {
+    return 'O servidor retornou uma resposta inesperada. Tente novamente em instantes.';
+  }
+  if (lower.includes('internal server error')) {
+    return 'Ocorreu uma falha interna no servidor ao processar a solicitação. Tente novamente.';
+  }
+  return trimmed;
+}

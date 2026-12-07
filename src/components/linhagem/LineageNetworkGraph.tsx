@@ -1,11 +1,37 @@
 "use client";
 
-import React, { useEffect, useRef, useState, useCallback } from 'react';
+import React, { useEffect, useRef, useState, useCallback, useMemo } from 'react';
+import {
+  ReactFlow,
+  ReactFlowProvider,
+  Background,
+  BackgroundVariant,
+  MiniMap,
+  MarkerType,
+  useNodesState,
+  useEdgesState,
+  useReactFlow,
+  type Edge,
+} from '@xyflow/react';
+import '@xyflow/react/dist/style.css';
+import { toPng } from 'html-to-image';
 import { ZoomIn, ZoomOut, Maximize2, Tag, Download, Loader2 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import type { ExecutiveEdgeData, LineageDocNodeData } from '@/types/lineage.types';
-import type { Core as CytoscapeCore, NodeSingular, EdgeSingular } from 'cytoscape';
 import type { ElkNode } from 'elkjs/lib/elk-api';
+import {
+  LineageDocNode,
+  LINEAGE_NODE_WIDTH,
+  LINEAGE_NODE_HEIGHT,
+  type LineageFlowNode,
+} from './LineageDocNode';
+import {
+  LineageFlowEdge,
+  SelfLoopEdge,
+  resolveEdgeColor,
+  type LineageFlowEdgeType,
+  type SelfLoopEdgeType,
+} from './LineageGraphEdges';
 
 interface LineageNetworkGraphProps {
   nodes: LineageDocNodeData[];
@@ -17,21 +43,60 @@ interface LineageNetworkGraphProps {
   onFocusDoc: (docId: number) => void;
 }
 
-interface HoverTooltipState {
-  x: number;
-  y: number;
-  title: string;
-  subtitle: string;
-  meta: string;
-  badge?: string;
+type AnyLineageEdge = LineageFlowEdgeType | SelfLoopEdgeType;
+
+const nodeTypes = {
+  lineageDoc: LineageDocNode,
+};
+
+const edgeTypes = {
+  lineageFlow: LineageFlowEdge,
+  selfLoop: SelfLoopEdge,
+};
+
+function computeConnectedChain(
+  startDocId: string,
+  edges: ExecutiveEdgeData[]
+): { nodeIds: Set<string>; edgeIds: Set<string> } {
+  const nodeIds = new Set<string>([`doc_${startDocId}`]);
+  const edgeIds = new Set<string>();
+
+  const upQueue = [startDocId];
+  const upSeen = new Set<string>([startDocId]);
+  while (upQueue.length > 0) {
+    const curr = upQueue.shift()!;
+    for (const e of edges) {
+      if (e.targetDocId === curr) {
+        edgeIds.add(e.id);
+        nodeIds.add(`doc_${e.sourceDocId}`);
+        if (!upSeen.has(e.sourceDocId)) {
+          upSeen.add(e.sourceDocId);
+          upQueue.push(e.sourceDocId);
+        }
+      }
+    }
+  }
+
+  const downQueue = [startDocId];
+  const downSeen = new Set<string>([startDocId]);
+  while (downQueue.length > 0) {
+    const curr = downQueue.shift()!;
+    for (const e of edges) {
+      if (e.sourceDocId === curr) {
+        edgeIds.add(e.id);
+        nodeIds.add(`doc_${e.targetDocId}`);
+        if (!downSeen.has(e.targetDocId)) {
+          downSeen.add(e.targetDocId);
+          downQueue.push(e.targetDocId);
+        }
+      }
+    }
+  }
+
+  return { nodeIds, edgeIds };
 }
 
-function truncateText(text: string, maxLen: number): string {
-  if (!text) return '';
-  return text.length > maxLen ? `${text.slice(0, maxLen - 1)}…` : text;
-}
-
-export function LineageNetworkGraph({
+function LineageNetworkGraphInner({
   nodes,
   edges,
   focusDocId,
@@ -40,52 +105,59 @@ export function LineageNetworkGraph({
   onInspectEdge,
   onFocusDoc,
 }: LineageNetworkGraphProps) {
-  const containerRef = useRef<HTMLDivElement | null>(null);
-  const cyRef = useRef<CytoscapeCore | null>(null);
+  const wrapperRef = useRef<HTMLDivElement | null>(null);
+  const { zoomIn, zoomOut, fitView } = useReactFlow();
+
+  const [rfNodes, setRfNodes, onNodesChange] = useNodesState<LineageFlowNode>([]);
+  const [rfEdges, setRfEdges, onEdgesChange] = useEdgesState<AnyLineageEdge>([]);
+  const [positions, setPositions] = useState<Map<string, { x: number; y: number }>>(new Map());
   const [layouting, setLayouting] = useState(true);
   const [showLabels, setShowLabels] = useState(false);
-  const [tooltip, setTooltip] = useState<HoverTooltipState | null>(null);
+  const [hoveredNodeId, setHoveredNodeId] = useState<string | null>(null);
+  const [hoveredEdgeId, setHoveredEdgeId] = useState<string | null>(null);
+  const [exporting, setExporting] = useState(false);
 
   const callbacksRef = useRef({ onInspectNode, onInspectEdge, onFocusDoc });
-  callbacksRef.current = { onInspectNode, onInspectEdge, onFocusDoc };
+  useEffect(() => {
+    callbacksRef.current = { onInspectNode, onInspectEdge, onFocusDoc };
+  }, [onInspectNode, onInspectEdge, onFocusDoc]);
 
+  // 1. Run ELKjs orthogonal layered layout whenever topology changes
   useEffect(() => {
     let cancelled = false;
-    let instance: CytoscapeCore | null = null;
 
-    async function initGraph() {
-      const container = containerRef.current;
-      if (!container || nodes.length === 0) {
+    async function runElkLayout() {
+      if (nodes.length === 0) {
+        setPositions(new Map());
         setLayouting(false);
         return;
       }
 
       setLayouting(true);
       try {
-        const [cyMod, elkMod] = await Promise.all([
-          import('cytoscape'),
-          import('elkjs/lib/elk.bundled.js'),
-        ]);
-
+        const elkMod = await import('elkjs/lib/elk.bundled.js');
         if (cancelled) return;
 
-        const cytoscape = cyMod.default;
-        const ElkCtor = (elkMod as unknown as { default?: new () => { layout: (g: ElkNode) => Promise<ElkNode> } }).default
-          ?? (elkMod as unknown as new () => { layout: (g: ElkNode) => Promise<ElkNode> });
+        const ElkCtor =
+          (elkMod as unknown as { default?: new () => { layout: (g: ElkNode) => Promise<ElkNode> } }).default ??
+          (elkMod as unknown as new () => { layout: (g: ElkNode) => Promise<ElkNode> });
         const elk = new ElkCtor();
-        const nodeWidth = 246;
-        const nodeHeight = 76;
 
         const validNodeIds = new Set(nodes.map((n) => n.id));
         const elkEdges = edges
-          .filter((e) => validNodeIds.has(`doc_${e.sourceDocId}`) && validNodeIds.has(`doc_${e.targetDocId}`))
+          .filter(
+            (e) =>
+              e.sourceDocId !== e.targetDocId &&
+              validNodeIds.has(`doc_${e.sourceDocId}`) &&
+              validNodeIds.has(`doc_${e.targetDocId}`)
+          )
           .map((e) => ({
             id: e.id,
             sources: [`doc_${e.sourceDocId}`],
             targets: [`doc_${e.targetDocId}`],
           }));
 
-        const elkGraph = {
+        const elkGraph: ElkNode = {
           id: 'root',
           layoutOptions: {
             'elk.algorithm': 'layered',
@@ -94,332 +166,271 @@ export function LineageNetworkGraph({
             'elk.layered.crossingMinimization.strategy': 'LAYER_SWEEP',
             'elk.layered.nodePlacement.strategy': 'NETWORK_SIMPLEX',
             'elk.separateConnectedComponents': 'true',
-            'elk.spacing.nodeNode': '42',
+            'elk.spacing.nodeNode': '48',
             'elk.layered.spacing.nodeNodeBetweenLayers': '140',
             'elk.spacing.componentComponent': '80',
-            'elk.padding': '[top=40,left=40,bottom=40,right=40]',
+            'elk.padding': '[top=64,left=48,bottom=48,right=48]',
           },
           children: nodes.map((n) => ({
             id: n.id,
-            width: nodeWidth,
-            height: nodeHeight,
+            width: LINEAGE_NODE_WIDTH,
+            height: LINEAGE_NODE_HEIGHT,
           })),
           edges: elkEdges,
         };
 
         const laidOut = await elk.layout(elkGraph);
-        if (cancelled || !containerRef.current) return;
+        if (cancelled) return;
 
-        const posMap = new Map<string, { x: number; y: number }>();
+        const nextPos = new Map<string, { x: number; y: number }>();
         (laidOut.children || []).forEach((child: ElkNode) => {
-          posMap.set(child.id, {
-            x: (child.x ?? 0) + (child.width ?? nodeWidth) / 2,
-            y: (child.y ?? 0) + (child.height ?? nodeHeight) / 2,
+          nextPos.set(child.id, {
+            x: child.x ?? 0,
+            y: child.y ?? 0,
           });
         });
 
-        const cyElements = [
-          ...nodes.map((n) => {
-            const pos = posMap.get(n.id) || { x: 0, y: 0 };
-            const kind = n.isBroken
-              ? 'broken'
-              : focusDocId === n.docId
-                ? 'focus'
-                : n.isLegacyV2
-                  ? 'legacy'
-                  : 'v3';
-            return {
-              group: 'nodes' as const,
-              data: {
-                id: n.id,
-                docId: n.docId,
-                label: `DOC ${n.docId} · ${n.tech}\n${truncateText(n.title, 34)}\n${n.upstreamCount} in · ${n.downstreamCount} out`,
-                fullTitle: n.title,
-                tech: n.tech,
-                version: n.version,
-                upstreamCount: n.upstreamCount,
-                downstreamCount: n.downstreamCount,
-                totalFields: n.totalFields,
-                kind,
-              },
-              position: pos,
-            };
-          }),
-          ...edges
-            .filter((e) => validNodeIds.has(`doc_${e.sourceDocId}`) && validNodeIds.has(`doc_${e.targetDocId}`))
-            .map((e) => {
-              const kind = e.isBroken
-                ? 'broken'
-                : e.isHybridV2
-                  ? 'legacy'
-                  : e.hasDocRules && !e.hasFieldActions
-                    ? 'rule'
-                    : 'action';
-              return {
-                group: 'edges' as const,
-                data: {
-                  id: e.id,
-                  source: `doc_${e.sourceDocId}`,
-                  target: `doc_${e.targetDocId}`,
-                  label: `${e.totalFields}`,
-                  kind,
-                  rawEdge: e,
-                },
-              };
-            }),
-        ];
-
-        const bgCard = isDark ? '#1E1D1B' : '#FFFFFF';
-        const fgText = isDark ? '#F4F3EE' : '#171615';
-        const borderNeutral = isDark ? 'rgba(255,255,255,0.16)' : 'rgba(23,22,21,0.18)';
-        const limeColor = isDark ? '#CCF352' : '#4D6B0A';
-        const skyColor = isDark ? '#84BAF8' : '#1F4F86';
-        const amberColor = isDark ? '#FBBF24' : '#B45309';
-        const roseColor = isDark ? '#F43F5E' : '#BE123C';
-
-        instance = cytoscape({
-          container: containerRef.current,
-          elements: cyElements,
-          layout: { name: 'preset' },
-          minZoom: 0.18,
-          maxZoom: 2.2,
-          wheelSensitivity: 0.25,
-          style: [
-            {
-              selector: 'node',
-              style: {
-                shape: 'round-rectangle',
-                width: nodeWidth,
-                height: nodeHeight,
-                'background-color': bgCard,
-                'border-width': 1.5,
-                'border-color': borderNeutral,
-                color: fgText,
-                label: 'data(label)',
-                'text-wrap': 'wrap',
-                'text-max-width': '220px',
-                'text-valign': 'center',
-                'text-halign': 'center',
-                'font-size': 11,
-                'font-family': 'Inter, system-ui, sans-serif',
-                'font-weight': 600,
-                'line-height': 1.35,
-                'transition-property': 'opacity, border-color, border-width',
-                'transition-duration': 150,
-              },
-            },
-            {
-              selector: 'node[kind = "focus"]',
-              style: {
-                'border-width': 2.5,
-                'border-color': limeColor,
-                'background-color': isDark ? '#252A1B' : '#F4FAD9',
-              },
-            },
-            {
-              selector: 'node[kind = "legacy"]',
-              style: {
-                'border-color': amberColor,
-                'border-width': 2,
-              },
-            },
-            {
-              selector: 'node[kind = "broken"]',
-              style: {
-                'border-color': roseColor,
-                'border-width': 2,
-                'background-color': isDark ? '#2E181C' : '#FDECEC',
-              },
-            },
-            {
-              selector: 'edge',
-              style: {
-                'curve-style': 'taxi',
-                'taxi-direction': 'rightward',
-                'taxi-turn': '50%',
-                width: 2.2,
-                'line-color': limeColor,
-                'target-arrow-color': limeColor,
-                'target-arrow-shape': 'triangle',
-                'arrow-scale': 1.05,
-                opacity: 0.78,
-                label: showLabels ? 'data(label)' : '',
-                'font-size': 10,
-                'font-weight': 700,
-                color: fgText,
-                'text-background-color': bgCard,
-                'text-background-opacity': 0.92,
-                'text-background-padding': '3px',
-                'text-background-shape': 'roundrectangle',
-                'transition-property': 'opacity, width',
-                'transition-duration': 150,
-              },
-            },
-            {
-              selector: 'edge[kind = "rule"]',
-              style: {
-                'line-color': skyColor,
-                'target-arrow-color': skyColor,
-              },
-            },
-            {
-              selector: 'edge[kind = "legacy"]',
-              style: {
-                'line-color': amberColor,
-                'target-arrow-color': amberColor,
-              },
-            },
-            {
-              selector: 'edge[kind = "broken"]',
-              style: {
-                'line-color': roseColor,
-                'target-arrow-color': roseColor,
-                'line-style': 'dashed',
-              },
-            },
-            {
-              selector: '.dimmed',
-              style: {
-                opacity: 0.16,
-              },
-            },
-            {
-              selector: '.highlighted',
-              style: {
-                opacity: 1,
-                'z-index': 999,
-              },
-            },
-          ],
-        });
-
-        cyRef.current = instance;
-        instance.fit(undefined, 44);
-
-        // Hover highlight em cadeia conectada (predecessores + sucessores)
-        instance.on('mouseover', 'node', (evt) => {
-          const node = evt.target as NodeSingular;
-          if (!instance) return;
-          const chain = node.predecessors().union(node.successors()).union(node);
-          instance.elements().not(chain).addClass('dimmed');
-          chain.addClass('highlighted');
-
-          const pos = evt.renderedPosition;
-          const d = node.data();
-          setTooltip({
-            x: pos.x,
-            y: pos.y,
-            title: `DOC ${d.docId} · ${d.fullTitle}`,
-            subtitle: `${d.tech} · v${d.version || 1}`,
-            meta: `${d.upstreamCount} origens · ${d.downstreamCount} destinos · ${d.totalFields} campos`,
-            badge: d.kind === 'broken' ? 'Quebrado' : d.kind === 'legacy' ? 'Legado V2' : 'Editor V3',
-          });
-        });
-
-        instance.on('mouseout', 'node', () => {
-          if (!instance) return;
-          instance.elements().removeClass('dimmed highlighted');
-          setTooltip(null);
-        });
-
-        instance.on('mouseover', 'edge', (evt) => {
-          const edge = evt.target as EdgeSingular;
-          if (!instance) return;
-          const connected = edge.connectedNodes().union(edge);
-          instance.elements().not(connected).addClass('dimmed');
-          connected.addClass('highlighted');
-
-          const rawEdge = edge.data('rawEdge') as ExecutiveEdgeData | undefined;
-          if (rawEdge) {
-            const pos = evt.renderedPosition;
-            const origins = [
-              rawEdge.hasFieldActions ? 'Ação SQL' : null,
-              rawEdge.hasDocRules ? 'Regra SQL' : null,
-            ]
-              .filter(Boolean)
-              .join(' + ');
-            setTooltip({
-              x: pos.x,
-              y: pos.y,
-              title: `Doc ${rawEdge.sourceDocId} ➔ Doc ${rawEdge.targetDocId}`,
-              subtitle: rawEdge.label,
-              meta: `Origem: ${origins || 'SQL'} · Clique para abrir scripts`,
-              badge: rawEdge.isBroken ? 'Quebrado' : rawEdge.isHybridV2 ? 'Híbrido V2' : undefined,
-            });
+        setPositions(nextPos);
+        requestAnimationFrame(() => {
+          if (!cancelled) {
+            fitView({ padding: 0.14, duration: 250 });
           }
         });
-
-        instance.on('mouseout', 'edge', () => {
-          if (!instance) return;
-          instance.elements().removeClass('dimmed highlighted');
-          setTooltip(null);
-        });
-
-        instance.on('tap', 'node', (evt) => {
-          const docId = Number(evt.target.data('docId'));
-          if (docId) callbacksRef.current.onInspectNode(docId);
-        });
-
-        instance.on('dbltap', 'node', (evt) => {
-          const docId = Number(evt.target.data('docId'));
-          if (docId) callbacksRef.current.onFocusDoc(docId);
-        });
-
-        instance.on('tap', 'edge', (evt) => {
-          const rawEdge = evt.target.data('rawEdge') as ExecutiveEdgeData | undefined;
-          if (rawEdge) callbacksRef.current.onInspectEdge(rawEdge);
-        });
       } catch (err) {
-        console.error('[LineageNetworkGraph] Erro ao renderizar rede:', err);
+        console.error('[LineageNetworkGraph] Erro no layout ELK:', err);
       } finally {
         if (!cancelled) setLayouting(false);
       }
     }
 
-    initGraph();
-
+    runElkLayout();
     return () => {
       cancelled = true;
-      if (instance) {
-        instance.destroy();
-      }
-      cyRef.current = null;
     };
-  }, [nodes, edges, focusDocId, isDark, showLabels]);
+  }, [nodes, edges, fitView]);
 
-  const handleZoom = useCallback((factor: number) => {
-    const cy = cyRef.current;
-    if (!cy) return;
-    cy.zoom({
-      level: cy.zoom() * factor,
-      renderedPosition: { x: cy.width() / 2, y: cy.height() / 2 },
+  // 2. Compute active highlight chain on hover
+  const highlightSet = useMemo(() => {
+    if (hoveredNodeId) {
+      const rawDocId = hoveredNodeId.replace(/^doc_/, '');
+      const chain = computeConnectedChain(rawDocId, edges);
+      chain.edgeIds.add(`self_${rawDocId}`);
+      return chain;
+    }
+
+    if (hoveredEdgeId) {
+      if (hoveredEdgeId.startsWith('self_')) {
+        const docId = hoveredEdgeId.replace(/^self_/, '');
+        return {
+          nodeIds: new Set<string>([`doc_${docId}`]),
+          edgeIds: new Set<string>([hoveredEdgeId]),
+        };
+      }
+      const edge = edges.find((e) => e.id === hoveredEdgeId);
+      if (edge) {
+        return {
+          nodeIds: new Set<string>([`doc_${edge.sourceDocId}`, `doc_${edge.targetDocId}`]),
+          edgeIds: new Set<string>([edge.id]),
+        };
+      }
+    }
+
+    return null;
+  }, [hoveredNodeId, hoveredEdgeId, edges]);
+
+  // 3. Build/update React Flow nodes when layout positions or highlight/theme change
+  useEffect(() => {
+    if (nodes.length === 0) {
+      setRfNodes([]);
+      return;
+    }
+
+    setRfNodes((prev) => {
+      const prevPosMap = new Map(prev.map((n) => [n.id, n.position]));
+      return nodes.map((doc) => {
+        const pos = positions.get(doc.id) || prevPosMap.get(doc.id) || { x: 0, y: 0 };
+        const isHighlighted = highlightSet ? highlightSet.nodeIds.has(doc.id) : false;
+        const isDimmed = highlightSet ? !isHighlighted : false;
+
+        return {
+          id: doc.id,
+          type: 'lineageDoc',
+          position: pos,
+          data: {
+            doc,
+            isFocus: focusDocId === doc.docId,
+            isDark,
+            isHighlighted,
+            isDimmed,
+            onInspectNode: (id: number) => callbacksRef.current.onInspectNode(id),
+            onFocusDoc: (id: number) => callbacksRef.current.onFocusDoc(id),
+          },
+        };
+      });
     });
-  }, []);
+  }, [nodes, positions, focusDocId, isDark, highlightSet, setRfNodes]);
 
-  const handleFit = useCallback(() => {
-    cyRef.current?.fit(undefined, 44);
-  }, []);
+  // 4. Build/update React Flow edges (including Self-Loop edges for selfLinksCount > 0)
+  useEffect(() => {
+    const validNodeIds = new Set(nodes.map((n) => n.id));
+    const flowEdges: AnyLineageEdge[] = [];
 
-  const handleExportPng = useCallback(() => {
-    const cy = cyRef.current;
-    if (!cy) return;
-    const pngData = cy.png({
-      full: true,
-      scale: 2,
-      bg: isDark ? '#141312' : '#F0EEE9',
-    });
-    const link = document.createElement('a');
-    link.href = pngData;
-    link.download = `linhagem-documentos-${focusDocId || 'global'}.png`;
-    link.click();
-  }, [isDark, focusDocId]);
+    for (const e of edges) {
+      const sourceId = `doc_${e.sourceDocId}`;
+      const targetId = `doc_${e.targetDocId}`;
+      if (!validNodeIds.has(sourceId) || !validNodeIds.has(targetId) || sourceId === targetId) {
+        continue;
+      }
+
+      const isHighlighted = highlightSet ? highlightSet.edgeIds.has(e.id) : false;
+      const isDimmed = highlightSet ? !isHighlighted : false;
+      const color = resolveEdgeColor(e, isDark);
+
+      flowEdges.push({
+        id: e.id,
+        source: sourceId,
+        target: targetId,
+        type: 'lineageFlow',
+        markerEnd: {
+          type: MarkerType.ArrowClosed,
+          color,
+          width: 16,
+          height: 16,
+        },
+        data: {
+          rawEdge: e,
+          isDark,
+          showLabel: showLabels,
+          isHighlighted,
+          isDimmed,
+          onInspectEdge: (raw: ExecutiveEdgeData) => callbacksRef.current.onInspectEdge(raw),
+        },
+      });
+    }
+
+    // Add self-loop edges for documents that copy/feed themselves
+    for (const doc of nodes) {
+      if (doc.selfLinksCount <= 0) continue;
+      const selfId = `self_${doc.docId}`;
+      const isHighlighted = highlightSet ? highlightSet.edgeIds.has(selfId) : false;
+      const isDimmed = highlightSet ? !isHighlighted : false;
+      const selfColor = isDark ? '#F59E0B' : '#D97706';
+
+      flowEdges.push({
+        id: selfId,
+        source: doc.id,
+        target: doc.id,
+        sourceHandle: 'self-source',
+        targetHandle: 'self-target',
+        type: 'selfLoop',
+        markerEnd: {
+          type: MarkerType.ArrowClosed,
+          color: selfColor,
+          width: 14,
+          height: 14,
+        },
+        data: {
+          docId: doc.docId,
+          selfLinksCount: doc.selfLinksCount,
+          isDark,
+          showLabel: showLabels,
+          isHighlighted,
+          isDimmed,
+          onInspectNode: (id: number) => callbacksRef.current.onInspectNode(id),
+        },
+      });
+    }
+
+    setRfEdges(flowEdges);
+  }, [nodes, edges, isDark, showLabels, highlightSet, setRfEdges]);
+
+  const handleExportPng = useCallback(async () => {
+    const el = wrapperRef.current;
+    if (!el || exporting) return;
+    setExporting(true);
+    try {
+      const dataUrl = await toPng(el, {
+        backgroundColor: isDark ? '#141312' : '#F0EEE9',
+        pixelRatio: 2,
+        filter: (node) => {
+          if (node instanceof HTMLElement) {
+            if (node.dataset.exportIgnore === 'true') return false;
+            if (node.classList.contains('react-flow__minimap')) return false;
+          }
+          return true;
+        },
+      });
+      const link = document.createElement('a');
+      link.href = dataUrl;
+      link.download = `linhagem-documentos-${focusDocId || 'global'}.png`;
+      link.click();
+    } catch (err) {
+      console.error('[LineageNetworkGraph] Erro ao exportar PNG:', err);
+    } finally {
+      setExporting(false);
+    }
+  }, [isDark, focusDocId, exporting]);
+
+  const handleEdgeClick = useCallback((_: React.MouseEvent, edge: Edge) => {
+    if (edge.type === 'selfLoop') {
+      const docId = Number((edge.data as SelfLoopEdgeType['data'])?.docId);
+      if (docId) callbacksRef.current.onInspectNode(docId);
+      return;
+    }
+    const rawEdge = (edge.data as LineageFlowEdgeType['data'])?.rawEdge;
+    if (rawEdge) callbacksRef.current.onInspectEdge(rawEdge);
+  }, []);
 
   return (
-    <div className="relative w-full h-full">
-      <div ref={containerRef} className="w-full h-full" />
+    <div ref={wrapperRef} className="relative w-full h-full">
+      <ReactFlow
+        nodes={rfNodes}
+        edges={rfEdges}
+        onNodesChange={onNodesChange}
+        onEdgesChange={onEdgesChange}
+        nodeTypes={nodeTypes}
+        edgeTypes={edgeTypes}
+        onNodeClick={(_, node) => callbacksRef.current.onInspectNode(node.data.doc.docId)}
+        onNodeDoubleClick={(_, node) => callbacksRef.current.onFocusDoc(node.data.doc.docId)}
+        onNodeMouseEnter={(_, node) => setHoveredNodeId(node.id)}
+        onNodeMouseLeave={() => setHoveredNodeId(null)}
+        onEdgeClick={handleEdgeClick}
+        onEdgeMouseEnter={(_, edge) => setHoveredEdgeId(edge.id)}
+        onEdgeMouseLeave={() => setHoveredEdgeId(null)}
+        minZoom={0.18}
+        maxZoom={2.2}
+        proOptions={{ hideAttribution: true }}
+        colorMode={isDark ? 'dark' : 'light'}
+        fitView
+      >
+        <Background
+          variant={BackgroundVariant.Dots}
+          gap={20}
+          size={1.2}
+          color={isDark ? 'rgba(255,255,255,0.1)' : 'rgba(0,0,0,0.1)'}
+        />
+        <MiniMap
+          pannable
+          zoomable
+          position="bottom-right"
+          className="!bottom-14 !right-4 !rounded-2xl !border !border-[var(--border-subtle)] !shadow-lg overflow-hidden"
+          bgColor={isDark ? '#1B1A18' : '#FFFFFF'}
+          maskColor={isDark ? 'rgba(20, 19, 18, 0.7)' : 'rgba(240, 238, 233, 0.7)'}
+          nodeColor={(n) => {
+            const d = (n.data as LineageFlowNode['data'])?.doc;
+            if (d?.isBroken) return '#F43F5E';
+            if (focusDocId === d?.docId) return '#CCF352';
+            if (d?.isLegacyV2) return '#FBBF24';
+            return isDark ? '#57534E' : '#A8A29E';
+          }}
+        />
+      </ReactFlow>
 
       {layouting && (
-        <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 bg-[var(--canvas-bg)]/70 backdrop-blur-xs z-20">
+        <div
+          data-export-ignore="true"
+          className="absolute inset-0 flex flex-col items-center justify-center gap-2 bg-[var(--canvas-bg)]/70 backdrop-blur-xs z-20"
+        >
           <Loader2 className="animate-spin text-[#CCF352]" size={28} />
           <span className="text-xs font-semibold text-[var(--text-secondary)]">
             Calculando roteamento ortogonal ELK...
@@ -427,30 +438,14 @@ export function LineageNetworkGraph({
         </div>
       )}
 
-      {/* Tooltip Flutuante */}
-      {tooltip && (
-        <div
-          style={{
-            left: Math.min(tooltip.x + 14, (containerRef.current?.clientWidth || 600) - 270),
-            top: Math.max(12, tooltip.y - 16),
-          }}
-          className="pointer-events-none absolute z-30 w-64 p-3 rounded-2xl sylva-dock bg-[var(--card-solid)] border border-[var(--border-strong)] shadow-xl text-xs space-y-1"
-        >
-          <div className="flex items-center justify-between gap-2">
-            <span className="font-bold text-[var(--text-primary)] line-clamp-2 text-[11.5px]">
-              {tooltip.title}
-            </span>
-          </div>
-          <p className="text-[10.5px] font-semibold text-[#CCF352]">{tooltip.subtitle}</p>
-          <p className="text-[10px] text-[var(--text-muted)]">{tooltip.meta}</p>
-        </div>
-      )}
-
       {/* Barra Flutuante de Controles */}
-      <div className="absolute bottom-4 left-4 z-20 flex items-center gap-1.5 p-1.5 rounded-2xl sylva-dock bg-[var(--dock-bg)] border border-[var(--border-subtle)] shadow-lg backdrop-blur-md">
+      <div
+        data-export-ignore="true"
+        className="absolute bottom-4 left-4 z-20 flex items-center gap-1.5 p-1.5 rounded-2xl sylva-dock bg-[var(--dock-bg)] border border-[var(--border-subtle)] shadow-lg backdrop-blur-md"
+      >
         <button
           type="button"
-          onClick={() => handleZoom(1.2)}
+          onClick={() => zoomIn({ duration: 200 })}
           className="p-2 rounded-xl hover:bg-[var(--card-hover)] text-[var(--text-primary)] transition-colors cursor-pointer"
           title="Aproximar zoom"
         >
@@ -458,7 +453,7 @@ export function LineageNetworkGraph({
         </button>
         <button
           type="button"
-          onClick={() => handleZoom(0.82)}
+          onClick={() => zoomOut({ duration: 200 })}
           className="p-2 rounded-xl hover:bg-[var(--card-hover)] text-[var(--text-primary)] transition-colors cursor-pointer"
           title="Afastar zoom"
         >
@@ -466,7 +461,7 @@ export function LineageNetworkGraph({
         </button>
         <button
           type="button"
-          onClick={handleFit}
+          onClick={() => fitView({ padding: 0.14, duration: 250 })}
           className="p-2 rounded-xl hover:bg-[var(--card-hover)] text-[var(--text-primary)] transition-colors cursor-pointer"
           title="Ajustar tudo à tela"
         >
@@ -490,17 +485,29 @@ export function LineageNetworkGraph({
         <button
           type="button"
           onClick={handleExportPng}
-          className="px-2.5 py-1.5 rounded-xl hover:bg-[var(--card-hover)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] text-[11px] font-semibold flex items-center gap-1.5 transition-colors cursor-pointer"
+          disabled={exporting}
+          className="px-2.5 py-1.5 rounded-xl hover:bg-[var(--card-hover)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] text-[11px] font-semibold flex items-center gap-1.5 transition-colors cursor-pointer disabled:opacity-50"
           title="Exportar mapa como imagem PNG"
         >
-          <Download size={13} />
+          {exporting ? <Loader2 size={13} className="animate-spin" /> : <Download size={13} />}
           <span>PNG</span>
         </button>
       </div>
 
-      <div className="absolute bottom-4 right-4 z-20 px-3 py-1.5 rounded-full bg-[var(--dock-bg)]/90 border border-[var(--border-subtle)] text-[10.5px] text-[var(--text-muted)] backdrop-blur-md">
-        Clique no nó para inspecionar · Duplo clique para focar
+      <div
+        data-export-ignore="true"
+        className="absolute bottom-4 right-4 z-20 px-3 py-1.5 rounded-full bg-[var(--dock-bg)]/90 border border-[var(--border-subtle)] text-[10.5px] text-[var(--text-muted)] backdrop-blur-md"
+      >
+        Clique no card para inspecionar · Duplo clique para focar · Arraste livremente
       </div>
     </div>
+  );
+}
+
+export function LineageNetworkGraph(props: LineageNetworkGraphProps) {
+  return (
+    <ReactFlowProvider>
+      <LineageNetworkGraphInner {...props} />
+    </ReactFlowProvider>
   );
 }

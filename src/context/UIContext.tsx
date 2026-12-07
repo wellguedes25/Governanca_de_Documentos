@@ -48,6 +48,27 @@ interface UIContextType {
 
 const UIContext = createContext<UIContextType | undefined>(undefined);
 
+function syncPeriodToUrl(filter: PeriodFilter) {
+  if (typeof window === 'undefined') return;
+  const { pathname, search, hash } = window.location;
+  if (pathname === '/' || pathname === '/connect' || pathname === '/privacidade' || pathname === '/termos') {
+    return;
+  }
+  const params = new URLSearchParams(search);
+  if (filter.mode === 'custom') {
+    params.delete('days');
+    params.set('startDate', filter.startDate);
+    params.set('endDate', filter.endDate);
+  } else {
+    params.delete('startDate');
+    params.delete('endDate');
+    params.set('days', String(filter.days));
+  }
+  const nextQuery = params.toString();
+  const nextUrl = `${pathname}${nextQuery ? `?${nextQuery}` : ''}${hash || ''}`;
+  window.history.replaceState(window.history.state, '', nextUrl);
+}
+
 export function UIProvider({ children }: { children: React.ReactNode }) {
   const [sidebarOpen, setSidebarOpen] = useState(true);
   const [theme, setThemeState] = useState<AppTheme>('dark');
@@ -208,6 +229,20 @@ export function UIProvider({ children }: { children: React.ReactNode }) {
           setDocVersionState(savedVersion);
         }
 
+        const urlParams = new URLSearchParams(window.location.search);
+        const urlDays = urlParams.get('days');
+        const urlStart = urlParams.get('startDate');
+        const urlEnd = urlParams.get('endDate');
+        if (urlDays || (urlStart && urlEnd)) {
+          setPeriodFilterState(
+            normalizePeriodFilter({
+              days: urlDays,
+              startDate: urlStart,
+              endDate: urlEnd,
+            })
+          );
+        }
+
         localStorage.removeItem('sylva_period_days');
       } catch {
         applyThemeToDom('dark');
@@ -259,14 +294,18 @@ export function UIProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const setPeriodFilter = useCallback((filter: PeriodFilter) => {
-    setPeriodFilterState(normalizePeriodFilter(filter));
+    const normalized = normalizePeriodFilter(filter);
+    setPeriodFilterState(normalized);
+    syncPeriodToUrl(normalized);
   }, []);
 
   const periodDays: PeriodDays =
     periodFilter.mode === 'preset' ? periodFilter.days : DEFAULT_PERIOD_DAYS;
 
   const setPeriodDays = useCallback((days: PeriodDays) => {
-    setPeriodFilterState({ mode: 'preset', days: normalizePeriodDays(days) });
+    const normalized: PeriodFilter = { mode: 'preset', days: normalizePeriodDays(days) };
+    setPeriodFilterState(normalized);
+    syncPeriodToUrl(normalized);
   }, []);
 
   const handleSetSidebarOpen = useCallback((open: boolean) => {

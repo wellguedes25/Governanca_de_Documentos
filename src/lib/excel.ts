@@ -83,11 +83,23 @@ function parseCsvText(text: string): Record<string, unknown>[] {
   return rows;
 }
 
+async function loadExcelJS(): Promise<{ Workbook: typeof import('exceljs').Workbook }> {
+  const mod = (await import('exceljs')) as unknown as {
+    default?: { Workbook?: typeof import('exceljs').Workbook };
+    Workbook?: typeof import('exceljs').Workbook;
+  };
+  const Workbook = mod.default?.Workbook ?? mod.Workbook;
+  if (!Workbook) {
+    throw new Error('Biblioteca ExcelJS indisponível no navegador.');
+  }
+  return { Workbook };
+}
+
 export async function exportWorkbookToXlsx(
   filename: string,
   sheets: ExcelSheetInput[]
 ): Promise<void> {
-  const ExcelJS = (await import('exceljs')).default;
+  const ExcelJS = await loadExcelJS();
   const workbook = new ExcelJS.Workbook();
   workbook.creator = 'Goverdoc Pro';
   workbook.created = new Date();
@@ -136,7 +148,7 @@ export async function readSpreadsheetFile(
     return [{ sheetName: 'Dados', rows: parseCsvText(text) }];
   }
 
-  const ExcelJS = (await import('exceljs')).default;
+  const ExcelJS = await loadExcelJS();
   const workbook = new ExcelJS.Workbook();
   const buffer = await file.arrayBuffer();
   await workbook.xlsx.load(buffer);

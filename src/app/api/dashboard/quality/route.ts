@@ -64,10 +64,12 @@ export async function GET(request: Request) {
     const slaRows: any[] = Array.isArray(slaRes) ? slaRes : [];
 
     // Calcular SLA Global (< 24h)
-    const totalSigned = slaRows.reduce((acc: number, r: any) => acc + Number(r.TOTAL), 0);
+    const totalSigned = slaRows.reduce((acc: number, r: any) => acc + Number(r.TOTAL || 0), 0);
+    const isOutsideSla24h = (faixa: unknown) =>
+      /mais de 24|acima de 24|pendente/i.test(String(faixa ?? ''));
     const within24h = slaRows
-      .filter((r: any) => r.FAIXA_SLA !== 'Mais de 24h')
-      .reduce((acc: number, r: any) => acc + Number(r.TOTAL), 0);
+      .filter((r: any) => !isOutsideSla24h(r.FAIXA_SLA))
+      .reduce((acc: number, r: any) => acc + Number(r.TOTAL || 0), 0);
     const slaPercent = totalSigned > 0 ? ((within24h / totalSigned) * 100).toFixed(1) : '100.0';
 
     return NextResponse.json({

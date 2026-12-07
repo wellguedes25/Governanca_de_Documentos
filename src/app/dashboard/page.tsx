@@ -20,6 +20,7 @@ import { safeSessionSetItem } from '@/lib/safe-storage';
 import { useRouter } from 'next/navigation';
 import { Skeleton } from '@/components/ui/skeleton';
 import { formatDatabaseError } from '@/lib/error-formatter';
+import { formatFriendlyErrorMessage } from '@/lib/error-formatter';
 import { PeriodSelector } from '@/components/ui/PeriodSelector';
 import { formatPeriodLabel, getPeriodCacheKey, getPeriodQueryParams } from '@/lib/period';
 
@@ -168,7 +169,7 @@ export default function Dashboard() {
         );
       }
     } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : 'Falha na comunicação com o banco Oracle.';
+      const msg = formatFriendlyErrorMessage(err, 'Falha na comunicação com o banco Oracle.');
       console.error('Erro ao carregar telemetria do dashboard:', err);
       setError(msg);
     } finally {
@@ -207,13 +208,21 @@ export default function Dashboard() {
   // Dados para o Gráfico de Colunas Verticais estilo Sylva ("Revenue won")
   const barChartData = useMemo(() => {
     if (chartMode === 'modelos') {
-      return top10List.slice(0, 10).map((d, idx) => ({
-        id: String(d.CD_DOCUMENTO || idx),
-        shortLabel: `#${String(idx + 1).padStart(2, '0')}`,
-        fullLabel: d.DS_DOCUMENTO,
-        value: Number(d.QTD_TOTAL || 0),
-        isHighlight: idx === 0,
-      }));
+      return top10List.slice(0, 10).map((d, idx) => {
+        const cleanName = String(d.DS_DOCUMENTO || '').trim();
+        const shortName = cleanName
+          ? cleanName.length > 13
+            ? `${cleanName.slice(0, 12).trim()}…`
+            : cleanName
+          : `Doc #${d.CD_DOCUMENTO || idx + 1}`;
+        return {
+          id: String(d.CD_DOCUMENTO || idx),
+          shortLabel: shortName,
+          fullLabel: cleanName || `Doc #${d.CD_DOCUMENTO || idx + 1}`,
+          value: Number(d.QTD_TOTAL || 0),
+          isHighlight: idx === 0,
+        };
+      });
     }
     return unitList.slice(0, 10).map((u, idx) => ({
       id: String(u.CD_MULTI_EMPRESA || idx),
@@ -246,7 +255,7 @@ export default function Dashboard() {
   ];
 
   return (
-    <div className="flex flex-col space-y-5">
+    <div className="flex flex-col space-y-7 pb-6">
       {/* 1. Hero Header — Estilo "Good morning, Ananya" do Sylva */}
       <div className="flex flex-col md:flex-row md:items-end justify-between gap-4 pt-1">
         <div className="space-y-1.5">
@@ -346,8 +355,17 @@ export default function Dashboard() {
         );
       })()}
 
-      {/* 2. Row 1 — 4 KPI Cards Translúcidos Coloridos (Slate, Olive, Mocha, Charcoal) */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+      {/* 2. Row 1 — Indicadores Principais */}
+      <section aria-label="Indicadores principais" className="space-y-3">
+        <div className="flex items-center justify-between px-1">
+          <h2 className="text-[11px] font-bold uppercase tracking-[0.12em] text-[var(--muted)]">
+            Indicadores Principais
+          </h2>
+          <span className="text-[11px] text-[var(--muted)]">
+            Recorte: {periodLabel.short}
+          </span>
+        </div>
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5">
         {/* Card 1: Slate Blue Glass — Volume Geral */}
         <div className="sylva-card-slate rounded-[22px] p-5 flex flex-col justify-between min-h-[144px] hover:-translate-y-0.5 transition-transform">
           <div className="text-[12px] font-medium text-[var(--tint-slate-muted)]">Volume geral ({periodLabel.short})</div>
@@ -409,10 +427,17 @@ export default function Dashboard() {
             {activeTemplates} ativos de {totalTemplates} templates
           </div>
         </div>
-      </div>
+        </div>
+      </section>
 
-      {/* 3. Row 2 — Painel Principal Assimétrico (7/5 igual à imagem 2 do Sylva) */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-stretch">
+      {/* 3. Row 2 — Análise de Uso e Unidades */}
+      <section aria-label="Análise de uso e unidades" className="space-y-3">
+        <div className="flex items-center justify-between px-1">
+          <h2 className="text-[11px] font-bold uppercase tracking-[0.12em] text-[var(--muted)]">
+            Análise de Uso e Distribuição
+          </h2>
+        </div>
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-stretch">
         {/* Esquerda (7 cols): Gráfico Vertical estilo "Revenue won" com barra líder em Neon Lime */}
         <div className="lg:col-span-7 sylva-glass rounded-[24px] p-6 flex flex-col justify-between">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-6">
@@ -477,9 +502,18 @@ export default function Dashboard() {
                 <Skeleton key={i} className="w-full rounded-xl" style={{ height: `${h}%` }} />
               ))}
             </div>
-          ) : barChartData.length === 0 ? (
-            <div className="h-56 flex items-center justify-center text-xs text-[var(--muted)]">
-              Nenhum dado analítico encontrado para o período.
+          ) : barChartData.length === 0 || (chartMode === 'modelos' && barChartData.length < 3) ? (
+            <div className="h-56 flex flex-col items-center justify-center text-center px-4 space-y-1.5">
+              <p className="text-xs font-semibold text-[var(--foreground)]">
+                {barChartData.length === 0
+                  ? 'Nenhum dado analítico encontrado para o período.'
+                  : 'Dados insuficientes para gráfico comparativo'}
+              </p>
+              {barChartData.length > 0 && (
+                <p className="text-[11px] text-[var(--muted)] max-w-md">
+                  O gráfico comparativo exige ao menos 3 itens no recorte ({barChartData.map((b) => `${b.fullLabel}: ${b.value.toLocaleString('pt-BR')}`).join(' · ')}).
+                </p>
+              )}
             </div>
           ) : (
             <div className="relative pt-6">
@@ -528,8 +562,9 @@ export default function Dashboard() {
 
                       {/* Rótulo X */}
                       <span
+                        title={bar.fullLabel}
                         className={cn(
-                          'mt-2 text-[10.5px] font-mono truncate max-w-full',
+                          'mt-2 text-[10px] font-medium truncate max-w-full text-center',
                           bar.isHighlight ? 'text-[var(--foreground)] font-bold' : 'text-[var(--muted)]'
                         )}
                       >
@@ -620,10 +655,17 @@ export default function Dashboard() {
             </div>
           </div>
         </div>
-      </div>
+        </div>
+      </section>
 
-      {/* 4. Row 3 — 3 Cards Inferiores estilo "Next Best Move", "Today" e "Leaderboard" */}
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
+      {/* 4. Row 3 — Indicadores Secundários e Ações */}
+      <section aria-label="Indicadores operacionais secundários" className="space-y-3">
+        <div className="flex items-center justify-between px-1">
+          <h2 className="text-[11px] font-bold uppercase tracking-[0.12em] text-[var(--muted)]">
+            Operação e Próximos Passos
+          </h2>
+        </div>
+        <div className="grid grid-cols-1 lg:grid-cols-3 gap-5 opacity-95">
         {/* Card 1 (Olive Glass): Destaque / Próxima Ação de Governança */}
         <div
           onClick={() => router.push('/documentos')}
@@ -737,7 +779,8 @@ export default function Dashboard() {
             </div>
           )}
         </div>
-      </div>
+        </div>
+      </section>
     </div>
   );
 }

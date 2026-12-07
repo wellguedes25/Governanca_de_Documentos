@@ -523,6 +523,11 @@ export default function SimilaridadePage() {
   }
 
   async function fetchComparison(doc: SimilarityRow, reasonText?: string) {
+    const trimmedReason = (reasonText ?? '').trim();
+    if (trimmedReason.length < 5) {
+      toast.error('Informe o motivo da auditoria (mínimo 5 caracteres) para revelar o texto clínico.');
+      return;
+    }
     setCompLoading(true);
     setComparisonTexts(null);
     try {
@@ -1154,6 +1159,20 @@ export default function SimilaridadePage() {
               </div>
               
               <div className="flex-1 w-full relative">
+                {chartData.length < 3 ? (
+                  <div className="h-full min-h-[240px] flex flex-col items-center justify-center text-center px-4 space-y-2">
+                    <p className="text-xs font-semibold text-[var(--foreground)]">
+                      {chartData.length === 0
+                        ? 'Nenhum prestador encontrado neste recorte.'
+                        : 'Amostra insuficiente para ranking comparativo'}
+                    </p>
+                    <p className="text-[11px] text-[var(--muted)] max-w-sm leading-relaxed">
+                      {chartData.length === 0
+                        ? 'Ajuste os filtros de período, unidade ou similaridade mínima para exibir a distribuição.'
+                        : `O gráfico comparativo exige ao menos 3 prestadores distintos (encontrado${chartData.length === 1 ? '' : 's'} ${chartData.length}: ${chartData.map((d) => `${d.shortLabel} (${d.percentage}%)`).join(', ')}).`}
+                    </p>
+                  </div>
+                ) : (
                 <ResponsiveContainer width="100%" height="100%">
                   <BarChart data={chartData} margin={{ top: 20, right: 30, left: 0, bottom: 20 }}>
                     <CartesianGrid strokeDasharray="3 3" stroke="var(--border-subtle)" strokeOpacity={0.4} vertical={false} />
@@ -1251,6 +1270,7 @@ export default function SimilaridadePage() {
                     </Bar>
                   </BarChart>
                 </ResponsiveContainer>
+                )}
               </div>
             </div>
 
@@ -1566,7 +1586,7 @@ export default function SimilaridadePage() {
                     </div>
                     <div className="text-left space-y-1.5">
                       <label className="block text-[11px] font-semibold uppercase tracking-wider text-[var(--muted)]">
-                        Motivo / Justificativa da Auditoria (opcional)
+                        Motivo / Justificativa da Auditoria (obrigatório)
                       </label>
                       <input
                         type="text"
@@ -1574,13 +1594,20 @@ export default function SimilaridadePage() {
                         onChange={(e) => setRevealReason(e.target.value)}
                         placeholder="Ex.: Auditoria de qualidade assistencial / Revisão cópia e cola"
                         maxLength={300}
+                        required
                         className="w-full h-9 px-3 rounded-xl bg-[var(--card-subtle)] border border-[var(--border)] text-xs text-[var(--foreground)]"
                       />
+                      {revealReason.trim().length > 0 && revealReason.trim().length < 5 && (
+                        <p className="text-[11px] text-[var(--tone-warning-fg)]">
+                          Descreva o motivo com pelo menos 5 caracteres.
+                        </p>
+                      )}
                     </div>
                     <button
                       type="button"
+                      disabled={compLoading || revealReason.trim().length < 5}
                       onClick={() => fetchComparison(comparingDoc, revealReason)}
-                      className="w-full py-2.5 px-4 rounded-xl bg-[var(--lime)] text-[var(--lime-ink)] font-bold text-xs flex items-center justify-center gap-2 cursor-pointer hover:brightness-105 transition-all"
+                      className="w-full py-2.5 px-4 rounded-xl bg-[var(--lime)] text-[var(--lime-ink)] font-bold text-xs flex items-center justify-center gap-2 cursor-pointer hover:brightness-105 transition-all disabled:opacity-50 disabled:cursor-not-allowed"
                     >
                       <ScanEye size={15} />
                       <span>Revelar texto clínico (ação auditada LGPD)</span>

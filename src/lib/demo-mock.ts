@@ -100,7 +100,7 @@ interface DemoDocDef {
 const DEMO_DOCS: DemoDocDef[] = [
   {
     id: 9001,
-    name: 'FICHA DE AVALIACAO CLINICA GERAL AURORA',
+    name: 'FICHA DE AVALIAÇÃO CLÍNICA GERAL AURORA',
     identifier: 'SBX_AVAL_GERAL_9001',
     version: 7,
     engines: ['V3', 'V2'],
@@ -151,7 +151,7 @@ const DEMO_DOCS: DemoDocDef[] = [
   },
   {
     id: 9002,
-    name: 'BOLETIM DE ACOMPANHAMENTO DIARIO INTEGRADO',
+    name: 'BOLETIM DE ACOMPANHAMENTO DIÁRIO INTEGRADO',
     identifier: 'SBX_BOLETIM_DIARIO_9002',
     version: 9,
     engines: ['V3', 'V2'],
@@ -239,7 +239,7 @@ const DEMO_DOCS: DemoDocDef[] = [
   },
   {
     id: 9003,
-    name: 'MAPA DE MONITORAMENTO DE PARAMETROS VITAIS',
+    name: 'MAPA DE MONITORAMENTO DE PARÂMETROS VITAIS',
     identifier: 'SBX_PARAM_VITAIS_9003',
     version: 5,
     engines: ['V3', 'V2'],
@@ -279,7 +279,7 @@ const DEMO_DOCS: DemoDocDef[] = [
   },
   {
     id: 9004,
-    name: 'CONTROLE DE EQUILIBRIO HIDROELETROLITICO',
+    name: 'CONTROLE DE EQUILÍBRIO HIDROELETROLÍTICO',
     identifier: 'SBX_EQUIL_HIDRO_9004',
     version: 4,
     engines: ['V3', 'V2'],
@@ -319,7 +319,7 @@ const DEMO_DOCS: DemoDocDef[] = [
   },
   {
     id: 9005,
-    name: 'SUMARIO DE DESFECHO E ORIENTACAO DOMICILIAR',
+    name: 'SUMÁRIO DE DESFECHO E ORIENTAÇÃO DOMICILIAR',
     identifier: 'SBX_DESFECHO_9005',
     version: 6,
     engines: ['V3'],
@@ -393,7 +393,7 @@ const DEMO_DOCS: DemoDocDef[] = [
   },
   {
     id: 9006,
-    name: 'PAINEL DE RESULTADOS DIAGNOSTICOS INTERNOS',
+    name: 'PAINEL DE RESULTADOS DIAGNÓSTICOS INTERNOS',
     identifier: 'SBX_DIAG_INTERNO_9006',
     version: 3,
     engines: ['V3'],
@@ -441,7 +441,7 @@ const DEMO_DOCS: DemoDocDef[] = [
   },
   {
     id: 9007,
-    name: 'ROTEIRO MULTIPROFISSIONAL DE REABILITACAO',
+    name: 'ROTEIRO MULTIPROFISSIONAL DE REABILITAÇÃO',
     identifier: 'SBX_REAB_MULTI_9007',
     version: 4,
     engines: ['V3'],
@@ -489,7 +489,7 @@ const DEMO_DOCS: DemoDocDef[] = [
   },
   {
     id: 9008,
-    name: 'GUIA DE TRANSICAO INTERSETORIAL SANDBOX',
+    name: 'GUIA DE TRANSIÇÃO INTERSETORIAL SANDBOX',
     identifier: 'SBX_TRANSICAO_9008',
     version: 3,
     engines: ['V3', 'V2'],
@@ -548,10 +548,10 @@ const DEMO_DOCS: DemoDocDef[] = [
   },
   {
     id: 9009,
-    name: 'PROTOCOLO DE VERIFICACAO PRE-PROCEDIMENTO',
+    name: 'PROTOCOLO DE VERIFICAÇÃO PRÉ-PROCEDIMENTO',
     identifier: 'SBX_PRE_PROC_V2_9009',
     version: 2,
-    engines: ['V2'],
+    engines: ['V3', 'V2'],
     total90d: 3540,
     lastUsedHoursAgo: 7.5,
     weights: [0.53, 0.47],
@@ -575,7 +575,7 @@ const DEMO_DOCS: DemoDocDef[] = [
   },
   {
     id: 9010,
-    name: 'FORMULARIO HISTORICO INATIVO SANDBOX',
+    name: 'FORMULÁRIO HISTÓRICO INATIVO SANDBOX',
     identifier: 'SBX_INATIVO_9010',
     version: 1,
     engines: ['V3', 'V2'],
@@ -1730,7 +1730,18 @@ export function executeDemoQuery(
       }));
   }
 
-  // 19. Dashboard Idle Docs
+  // 19. Dashboard Idle Docs & Template Counts
+  if (upperSql.includes('TOTAL_TEMPLATES') || upperSql.includes('TOTAL_DOCS_OCIOSOS')) {
+    const totalTemplates = DEMO_DOCS.length;
+    const idleCount = DEMO_DOCS.filter((d) => d.idle).length;
+    return [
+      {
+        TOTAL_TEMPLATES: totalTemplates,
+        TOTAL_DOCS_OCIOSOS: idleCount,
+      },
+    ];
+  }
+
   if (upperSql.includes('STATUS_OCIOSIDADE')) {
     return DEMO_DOCS.filter((d) => d.idle).map((d) => ({
       CD_DOCUMENTO: d.id,
@@ -1787,9 +1798,9 @@ export function executeDemoQuery(
   // 25. Main Documents Catalog (activeQuery / activeQueryV3)
   if (upperSql.includes('NM_TITULO') && upperSql.includes('CD_DOCUMENTO')) {
     const isV3 = upperSql.includes('EDITOR.EDITOR_DOCUMENTO');
-    const docs = DEMO_DOCS.filter((d) => !d.idle && d.engines.includes(isV3 ? 'V3' : 'V2'));
+    const docs = DEMO_DOCS.filter((d) => d.engines.includes(isV3 ? 'V3' : 'V2'));
     return docs.map((d) => {
-      const scaledTotal = scaleVol(d.total90d);
+      const scaledTotal = d.idle ? 0 : scaleVol(d.total90d);
       const hospCols = distributeBetweenDemoHospitals(scaledTotal, d.weights);
       return {
         CÓDIGO: d.id,

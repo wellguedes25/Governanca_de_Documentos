@@ -50,9 +50,9 @@ Extraído diretamente de [`package.json`](../package.json):
 | Biblioteca | Versão | Aplicação no Sistema |
 | :--- | :--- | :--- |
 | **Tailwind CSS** | `^4` (`@tailwindcss/postcss`) | Design System **Sylva Frosted Glass** (`Dark` & `Light` com CSS variables semânticas) |
-| **Cytoscape.js** | `^3.35.0` | Renderização do **Mapa em Rede** no grafo de linhagem global |
-| **ELKjs** | `^0.12.2` | Algoritmo de layout hierárquico ortogonal para grafos complexos no Cytoscape |
-| **@xyflow/react** | `^12.12.0` | Fluxo visual em canvas interativo |
+| **@xyflow/react** | `^12.12.0` | Renderização do **Mapa em Rede** no grafo de linhagem global (nós interativos, self-loop e MiniMap) |
+| **ELKjs** | `^0.12.2` | Algoritmo de layout hierárquico ortogonal (`layered` / `RIGHT`) para posicionamento automático no React Flow |
+| **html-to-image** | `^1.11.13` | Exportação PNG de alta resolução do grafo de linhagem |
 | **@dagrejs/dagre** | `^3.1.1` | Cálculo auxiliar de posicionamento de grafos direcionados |
 | **D3** | `^7.9.0` | Cálculos visuais e escalas gráficas |
 | **Recharts / Tremor** | `^3.8.1` / `^3.18.7` | Gráficos analíticos (Curva ABC, SLA, Turnos, Auditoria de Similaridade) |
@@ -211,3 +211,33 @@ Todas as consultas padrão residem em [`src/lib/default-queries.ts`](../src/lib/
 | `/api/audit-logs` | `GET`, `POST` | Consulta paginada da trilha LGPD (`ADMIN` e `AUDITOR_LGPD`) e registro auditado de exportações |
 | `/api/license` | `GET` | Consulta do status da licença offline Ed25519 (tier, CNPJ, validade, limite de hospitais e features) |
 | `/api/scripts` | `POST` | Motor nativo Node.js de auditoria NLP de similaridade (Ratcliff/Obershelp) com leitura Oracle `SELECT` e gravação em `similarity_audit_results` no PostgreSQL |
+
+
+---
+
+## Atualização de Conformidade Pública e Estabilidade Sandbox (Dez/2026)
+
+- **Páginas públicas LGPD (`/privacidade` e `/termos`):**
+  - Configuradas como rotas públicas em `src/middleware.ts` (`PUBLIC_PATHS`) e acessíveis em 1 clique a partir da tela `/connect` (formulário de login e rodapé).
+  - Metadados de controlador e DPO centralizados em `src/lib/legal.ts` (`NEXT_PUBLIC_LGPD_CONTROLLER`, `NEXT_PUBLIC_LGPD_DPO_NAME`, `NEXT_PUBLIC_LGPD_DPO_EMAIL`).
+- **Reconciliação do Modo Demonstração (`src/lib/demo-mock.ts`) e KPIs:**
+  - `DEMO_DOCS` mantém os 10 documentos fictícios (`9001..9010`) disponíveis no catálogo V3 (`activeQueryV3`), com `TOTAL_TEMPLATES` / `TOTAL_DOCS_OCIOSOS` tratados em `executeDemoQuery` (`9` ativos de `10` templates).
+  - Cálculo de SLA global (`src/app/api/dashboard/quality/route.ts`) desconsidera faixas `Mais de 24h`, `Acima de 24 horas` e `Pendente de Assinatura`.
+  - Carregamento dinâmico de `exceljs` em `src/lib/excel.ts` normalizado via `loadExcelJS()` para compatibilidade de exportação `.xlsx` no navegador.
+- **Retorno contextual de comparação de versões (`/documentos/[id]/versoes`) e trilha clínica:**
+  - Link de retorno em `src/app/documentos/[id]/versoes/page.tsx` navega para `/documentos?docId=[id]`, reabrindo automaticamente o modal de detalhes do documento na aba de histórico em `src/app/documentos/page.tsx`.
+  - Ação `SIMILARITY_COMPARE` em `src/app/similaridade/page.tsx` e `src/app/api/oracle/execute/route.ts` exige justificativa obrigatória (mínimo de 5 caracteres) antes de revelar texto clínico.
+
+### Melhorias de Usabilidade e Consistência (P1)
+- **Busca Global com RBAC (`src/components/GlobalSearchModal.tsx`):** Filtra módulos administrativos (`Conexões Oracle`, `Motores SQL`, `Usuários & Acesso`) conforme `canAccessAdmin(role)` obtido de `/api/auth/session`, impedindo navegação silenciosa sem permissão.
+- **Padronização de Datas (`src/lib/utils.ts` e `src/components/documentos/DocumentosCardsGrid.tsx`):** `formatDateTime` exibe data/hora local com fuso horário explícito (`UTC±X`) em tabelas e cards.
+- **Ranking Top 10 com Nomes (`src/app/dashboard/page.tsx`):** Eixo X da Curva ABC exibe o nome abreviado do modelo clínico (com nome completo no tooltip e `title`), e nomes da sandbox (`src/lib/demo-mock.ts`) seguem ortografia acentuada em português.
+- **Persistência de Filtros na URL (`src/context/UIContext.tsx`):** Alterações de período (`days`, `startDate`, `endDate`) são sincronizadas via `window.history.replaceState` e restauradas automaticamente ao recarregar ou compartilhar o link.
+
+### Polimento Responsivo, Gráficos e Erros Amigáveis (P2)
+- **Responsividade 360px (`src/components/Topbar.tsx` e `src/app/documentos/page.tsx`):** Breadcrumb e busca global compactos no mobile sem corte de palavras; em viewports `< md`, o catálogo exibe `DocumentosCardsGrid` automaticamente no lugar da tabela horizontal.
+- **Estado Explicativo em Gráficos (`src/app/similaridade/page.tsx` e `src/app/dashboard/page.tsx`):** Gráficos comparativos com menos de 3 pontos exibem estado explicativo em português em vez de barra única em 100%.
+- **Mensagens de Erro em Português (`src/lib/error-formatter.ts` e `src/app/documentos/page.tsx`):** `formatFriendlyErrorMessage` traduz falhas de rede/fetch para português e o banner de erro do catálogo oferece ação direta de `Tentar novamente`.
+
+### Hierarquia e Respiro Visual (D-4)
+- **Painel (`src/app/dashboard/page.tsx`) e Catálogo (`src/app/documentos/page.tsx`):** Blocos organizados em seções semânticas (`Indicadores Principais`, `Análise de Uso e Distribuição`, `Operação e Próximos Passos`, `Matriz de Modelos Clínicos`) com espaçamento `space-y-6`/`space-y-7` e subordinação visual dos indicadores secundários.

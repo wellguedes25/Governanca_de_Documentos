@@ -6,6 +6,8 @@ import { canAccessAdmin, canAccessAuditLogs, canMutateOperational } from '@/lib/
 // Rotas públicas que não exigem validação prévia de conexão
 const PUBLIC_PATHS = [
   '/connect',
+  '/privacidade',
+  '/termos',
   '/api/health',
   '/api/auth/connect',
   '/api/auth/session',

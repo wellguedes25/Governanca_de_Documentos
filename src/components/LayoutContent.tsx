@@ -23,8 +23,12 @@ export default function LayoutContent({ children }: { children: React.ReactNode 
   const idleTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const lastActivityRef = useRef<number>(0);
 
-  // Ocultar shell apenas nas páginas públicas (home e tela de conexão)
-  const isPublicPage = pathname === "/" || pathname === "/connect";
+  // Ocultar shell apenas nas páginas públicas (home, conexão, privacidade e termos)
+  const isPublicPage =
+    pathname === "/" ||
+    pathname === "/connect" ||
+    pathname === "/privacidade" ||
+    pathname === "/termos";
   const showNav = !isPublicPage;
 
   // Atalhos globais: Cmd+K (Busca) e Cmd+B (Dobrar Sidebar em Dock)

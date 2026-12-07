@@ -5,6 +5,7 @@ import { useSearchParams } from 'next/navigation';
 import { FileText, AlertTriangle } from 'lucide-react';
 import { useUI } from '@/context/UIContext';
 import { safeSessionSetItem } from '@/lib/safe-storage';
+import { formatFriendlyErrorMessage } from '@/lib/error-formatter';
 import { PageHeader } from '@/components/ui/PageHeader';
 import { PeriodSelector } from '@/components/ui/PeriodSelector';
 import { getPeriodCacheKey, type PeriodFilter } from '@/lib/period';
@@ -25,6 +26,7 @@ export default function DocumentosPage() {
 function DocumentosContent() {
   const searchParams = useSearchParams();
   const urlSearch = searchParams.get('search') || '';
+  const urlDocId = searchParams.get('docId') || '';
   const { 
     oracleData, 
     setOracleData, 
@@ -85,6 +87,24 @@ function DocumentosContent() {
     setModalDoc({ id: code, name: name || `Documento #${code}`, initialTab });
     setModalOpen(true);
   };
+
+  // Reabre automaticamente o detalhe do documento ao retornar de /documentos/[id]/versoes?docId=...
+  const handledUrlDocIdRef = useRef<string | null>(null);
+  useEffect(() => {
+    const cleanDocId = urlDocId.trim();
+    if (!cleanDocId || handledUrlDocIdRef.current === cleanDocId) return;
+    handledUrlDocIdRef.current = cleanDocId;
+    const matchedRow = Array.isArray(oracleData)
+      ? oracleData.find((r: any) => String(r?.['CÓDIGO'] ?? r?.CD_DOCUMENTO ?? '').trim() === cleanDocId)
+      : undefined;
+    const matchedName = matchedRow ? String(matchedRow['NOME'] ?? matchedRow.DS_DOCUMENTO ?? '').trim() : undefined;
+    setModalDoc({
+      id: cleanDocId,
+      name: matchedName || `Documento #${cleanDocId}`,
+      initialTab: 'history',
+    });
+    setModalOpen(true);
+  }, [urlDocId, oracleData]);
 
   // Controle de redimensionamento de colunas
   const resizingCol = useRef<{ name: string; startX: number; startWidth: number } | null>(null);
@@ -215,7 +235,7 @@ function DocumentosContent() {
         safeSessionSetItem(`oracle_documentos_data_v2_${connId}_${targetVersion}_${getPeriodCacheKey(targetPeriod)}`, JSON.stringify(rows));
       }
     } catch (err: any) {
-      setError(err.message || 'Erro de conexão com a API.');
+      setError(formatFriendlyErrorMessage(err, 'Erro de conexão com a API. Tente novamente.'));
     } finally {
       setLoading(false);
     }
@@ -595,7 +615,7 @@ function DocumentosContent() {
   };
 
   return (
-    <div className="flex flex-col space-y-5">
+    <div className="flex flex-col space-y-6 pb-6">
       {/* 1. Header Padronizado */}
       <div className="pb-3 border-b border-[var(--border)]">
         <PageHeader
@@ -619,9 +639,18 @@ function DocumentosContent() {
 
       {/* Error Alert */}
       {error && (
-        <div className="mb-4 p-3.5 tone-danger border rounded-2xl flex items-center gap-3 text-xs font-medium">
-          <AlertTriangle size={16} className="shrink-0" />
-          <span>{error}</span>
+        <div className="mb-4 p-3.5 tone-danger border rounded-2xl flex flex-wrap items-center justify-between gap-3 text-xs font-medium">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <AlertTriangle size={16} className="shrink-0" />
+            <span>{error}</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => fetchInitialData(true)}
+            className="px-3 py-1.5 rounded-full bg-[var(--card-solid)] border border-[var(--border)] text-[var(--foreground)] font-semibold hover:brightness-105 transition-all cursor-pointer shrink-0"
+          >
+            Tentar novamente
+          </button>
         </div>
       )}
 
@@ -644,26 +673,53 @@ function DocumentosContent() {
         totalDocs={oracleData?.length || 0}
       />
 
-      {/* Main Content: Documentos Table / Cards Grid */}
+      {/* Main Content: Matriz do Catálogo */}
+      <section aria-label="Matriz de modelos clínicos" className="space-y-3">
+        <div className="flex items-center justify-between px-1">
+          <h2 className="text-[11px] font-bold uppercase tracking-[0.12em] text-[var(--muted)]">
+            Matriz de Modelos Clínicos
+          </h2>
+          <span className="text-[11px] text-[var(--muted)]">
+            {filteredData.length} de {oracleData?.length || 0} documentos
+          </span>
+        </div>
       {viewMode === 'table' ? (
-        <DocumentosTable
-          columns={columns}
-          data={paginatedData}
-          loading={loading}
-          sortConfig={sortConfig}
-          onSort={handleSort}
-          onOpenModal={handleOpenDocumentModal}
-          activeHospitals={activeHospitals}
-          selectedHospitals={selectedHospitals}
-          currentPage={currentPage}
-          totalPages={totalPages}
-          onPageChange={setCurrentPage}
-          pageSize={pageSize}
-          onPageSizeChange={setPageSize}
-          totalFiltered={filteredData.length}
-          columnWidths={columnWidths}
-          onResizeStart={handleResizeStart}
-        />
+        <>
+          <div className="hidden md:block">
+            <DocumentosTable
+              columns={columns}
+              data={paginatedData}
+              loading={loading}
+              sortConfig={sortConfig}
+              onSort={handleSort}
+              onOpenModal={handleOpenDocumentModal}
+              activeHospitals={activeHospitals}
+              selectedHospitals={selectedHospitals}
+              currentPage={currentPage}
+              totalPages={totalPages}
+              onPageChange={setCurrentPage}
+              pageSize={pageSize}
+              onPageSizeChange={setPageSize}
+              totalFiltered={filteredData.length}
+              columnWidths={columnWidths}
+              onResizeStart={handleResizeStart}
+            />
+          </div>
+          <div className="md:hidden">
+            <DocumentosCardsGrid
+              data={paginatedData}
+              loading={loading}
+              onOpenModal={handleOpenDocumentModal}
+              activeHospitals={activeHospitals}
+              currentPage={currentPage}
+              totalPages={totalPages}
+              onPageChange={setCurrentPage}
+              pageSize={pageSize}
+              onPageSizeChange={setPageSize}
+              totalFiltered={filteredData.length}
+            />
+          </div>
+        </>
       ) : (
         <DocumentosCardsGrid
           data={paginatedData}
@@ -678,6 +734,7 @@ function DocumentosContent() {
           totalFiltered={filteredData.length}
         />
       )}
+      </section>
 
       {/* Modal Central Unificado (Metadados, Regras, Campos & Perfis) */}
       <DocumentDetailsModal

@@ -1,7 +1,9 @@
 "use client";
 
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect } from 'react';
 import { useRouter } from 'next/navigation';
+import toast from 'react-hot-toast';
+import { canAccessAdmin, normalizeUserRole, type UserRole } from '@/lib/rbac';
 import {
   Search,
   X,
@@ -32,6 +34,7 @@ interface SearchAction {
   href: string;
   category: 'Ação Direta' | 'Módulo';
   icon: React.ComponentType<{ size?: number; className?: string }>;
+  requiresAdmin?: boolean;
 }
 
 const MODULE_ITEMS: SearchAction[] = [
@@ -98,6 +101,7 @@ const MODULE_ITEMS: SearchAction[] = [
     href: '/configuracoes?tab=conexoes',
     category: 'Módulo',
     icon: Settings,
+    requiresAdmin: true,
   },
   {
     id: 'mod-consultas',
@@ -106,6 +110,7 @@ const MODULE_ITEMS: SearchAction[] = [
     href: '/configuracoes?tab=v3',
     category: 'Módulo',
     icon: Database,
+    requiresAdmin: true,
   },
   {
     id: 'mod-usuarios',
@@ -114,6 +119,7 @@ const MODULE_ITEMS: SearchAction[] = [
     href: '/configuracoes?tab=usuarios',
     category: 'Módulo',
     icon: Users,
+    requiresAdmin: true,
   },
 ];
 
@@ -125,8 +131,24 @@ export function GlobalSearchModal({ open, onClose }: GlobalSearchModalProps) {
 function GlobalSearchModalBody({ onClose }: { onClose: () => void }) {
   const router = useRouter();
   const [query, setQuery] = useState('');
+  const [userRole, setUserRole] = useState<UserRole>('ANALISTA');
+
+  useEffect(() => {
+    let active = true;
+    fetch('/api/auth/session')
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (!active || !data?.session?.role) return;
+        setUserRole(normalizeUserRole(data.session.role));
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, []);
 
   const trimmed = query.trim();
+  const isAdmin = canAccessAdmin(userRole);
 
   const results = useMemo<SearchAction[]>(() => {
     const directActions: SearchAction[] = [];
@@ -162,21 +184,26 @@ function GlobalSearchModalBody({ onClose }: { onClose: () => void }) {
       }
     }
 
+    const permittedModules = MODULE_ITEMS.filter((item) => !item.requiresAdmin || isAdmin);
     const lower = trimmed.toLowerCase();
     const filteredModules = !lower
-      ? MODULE_ITEMS
-      : MODULE_ITEMS.filter(
+      ? permittedModules
+      : permittedModules.filter(
           (item) =>
             item.label.toLowerCase().includes(lower) ||
             item.description.toLowerCase().includes(lower)
         );
 
     return [...directActions, ...filteredModules];
-  }, [trimmed]);
+  }, [trimmed, isAdmin]);
 
-  const handleNavigate = (href: string) => {
+  const handleNavigate = (item: SearchAction) => {
+    if (item.requiresAdmin && !isAdmin) {
+      toast.error('Acesso restrito a administradores.');
+      return;
+    }
     onClose();
-    router.push(href);
+    router.push(item.href);
   };
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
@@ -185,7 +212,7 @@ function GlobalSearchModalBody({ onClose }: { onClose: () => void }) {
       onClose();
     } else if (e.key === 'Enter' && results.length > 0) {
       e.preventDefault();
-      handleNavigate(results[0].href);
+      handleNavigate(results[0]);
     }
   };
 
@@ -233,7 +260,7 @@ function GlobalSearchModalBody({ onClose }: { onClose: () => void }) {
                 <button
                   key={item.id}
                   type="button"
-                  onClick={() => handleNavigate(item.href)}
+                  onClick={() => handleNavigate(item)}
                   className={cn(
                     "w-full flex items-center justify-between gap-3 px-3.5 py-2.5 rounded-2xl text-left transition-all cursor-pointer group border",
                     idx === 0

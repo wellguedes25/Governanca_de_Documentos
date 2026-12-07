@@ -7,7 +7,7 @@ import {
   Search,
   LogOut,
   Menu,
-  Plus,
+  FileText,
   Sparkles,
   Layers,
   Database,
@@ -169,12 +169,15 @@ export function Topbar({ onOpenMobileMenu, onOpenSearch }: TopbarProps) {
           </div>
         )}
 
-        {/* Breadcrumb limpo estilo "Fjellgrønn / Reports" */}
-        <div className="flex items-center gap-2 text-[13px] min-w-0 truncate">
-          <span className="font-medium text-[var(--foreground-secondary)] truncate">
+        {/* Breadcrumb limpo — compacto no mobile (360px) sem cortar palavras */}
+        <div className="flex items-center gap-1.5 sm:gap-2 text-[13px] min-w-0">
+          <span className="hidden sm:inline font-medium text-[var(--foreground-secondary)] whitespace-nowrap">
             Editor {activeVersion === 'V3' ? '3.0' : '2.0'}
           </span>
-          <span className="text-[var(--muted)]">/</span>
+          <span className="hidden sm:inline text-[var(--muted)]">/</span>
+          <span className="sm:hidden inline-flex items-center px-1.5 py-0.5 rounded-md bg-[var(--card-subtle)] border border-[var(--border)] text-[10px] font-bold text-[var(--foreground-secondary)] shrink-0">
+            {activeVersion}
+          </span>
           <span className="font-semibold text-[var(--foreground)] truncate">
             {currentLabel}
           </span>
@@ -182,27 +185,29 @@ export function Topbar({ onOpenMobileMenu, onOpenSearch }: TopbarProps) {
       </div>
 
       {/* Direita: Busca Global ⌘K + Botão Lime Primário + Status Oracle + Logout */}
-      <div className="flex items-center gap-2.5 shrink-0">
+      <div className="flex items-center gap-2 sm:gap-2.5 shrink-0">
         <button
           type="button"
           onClick={onOpenSearch}
-          className="flex items-center justify-between gap-3 w-44 sm:w-64 lg:w-72 h-10 px-3.5 rounded-full sylva-pill text-left text-[12.5px] text-[var(--muted)] hover:text-[var(--foreground)] cursor-pointer group"
+          title="Buscar docs, tags, SQL (⌘K)"
+          className="flex items-center justify-center sm:justify-between gap-3 w-10 sm:w-56 lg:w-72 h-10 px-0 sm:px-3.5 rounded-full sylva-pill text-left text-[12.5px] text-[var(--muted)] hover:text-[var(--foreground)] cursor-pointer group shrink-0"
         >
           <span className="flex items-center gap-2 min-w-0">
             <Search size={14} className="text-[var(--muted)] group-hover:text-[var(--foreground)] shrink-0" />
-            <span className="truncate">Buscar docs, tags, SQL...</span>
+            <span className="hidden sm:inline truncate">Buscar docs, tags, SQL...</span>
           </span>
           <kbd className="hidden sm:inline-flex items-center px-1.5 py-0.5 rounded-md bg-[var(--card-subtle)] border border-[var(--border)] text-[10px] font-mono font-semibold text-[var(--muted)] shrink-0">
             ⌘K
           </kbd>
         </button>
 
-        {/* CTA Neon Lime igual ao "+ New" do Sylva */}
+        {/* CTA Neon Lime de acesso rápido ao Catálogo */}
         <Link
           href="/documentos"
+          title="Abrir Catálogo de Documentos"
           className="inline-flex items-center gap-1.5 h-10 px-4 rounded-full sylva-lime-btn text-[12.5px] font-bold tracking-tight shrink-0"
         >
-          <Plus size={15} strokeWidth={2.5} />
+          <FileText size={15} strokeWidth={2.3} />
           <span className="hidden sm:inline">Catálogo</span>
         </Link>
 

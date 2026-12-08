@@ -84,7 +84,11 @@ function DocumentVersionsContent({ docId }: { docId: string }) {
   const urlBase = searchParams.get('base');
   const urlTarget = searchParams.get('target');
   const urlEngine = searchParams.get('engine');
-  const effectiveEngine = (urlEngine || docVersion || 'V3').toUpperCase();
+  const effectiveEngine: 'V2' | 'V3' =
+    (urlEngine || docVersion || 'V3').toUpperCase() === 'V2' ? 'V2' : 'V3';
+  const engineDisplayName = effectiveEngine === 'V2' ? 'Editor 2.0 (V2)' : 'Editor 3.0 (V3)';
+  const alternateEngine: 'V2' | 'V3' = effectiveEngine === 'V2' ? 'V3' : 'V2';
+  const alternateEngineLabel = alternateEngine === 'V2' ? 'Editor 2.0 (V2)' : 'Editor 3.0 (V3)';
 
   const [data, setData] = useState<VersionCompareResponse | null>(null);
   const [loading, setLoading] = useState(true);
@@ -136,7 +140,7 @@ function DocumentVersionsContent({ docId }: { docId: string }) {
     const qs = new URLSearchParams(searchParams.toString());
     qs.set('base', String(nextBase));
     qs.set('target', String(nextTarget));
-    qs.set('engine', 'V3');
+    qs.set('engine', effectiveEngine);
     router.replace(`/documentos/${docId}/versoes?${qs.toString()}`, { scroll: false });
   };
 
@@ -292,8 +296,13 @@ function DocumentVersionsContent({ docId }: { docId: string }) {
               Doc #{docId}
             </span>
 
-            <span className="px-2.5 py-0.5 rounded-full text-[10.5px] font-bold uppercase tone-success border">
-              Editor 3.0 (V3)
+            <span
+              className={cn(
+                'px-2.5 py-0.5 rounded-full text-[10.5px] font-bold uppercase border',
+                effectiveEngine === 'V2' ? 'tone-warning' : 'tone-success'
+              )}
+            >
+              {engineDisplayName}
             </span>
           </div>
 
@@ -304,13 +313,13 @@ function DocumentVersionsContent({ docId }: { docId: string }) {
             </span>
           </h1>
           <p className="text-xs text-[var(--muted)]">
-            Auditoria de mudanças entre versões do Editor 3.0 (Campos Clínicos, Regras e Consultas SQL).
+            Auditoria de mudanças entre versões do {engineDisplayName} (Campos Clínicos, Regras e Consultas SQL).
           </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-2 shrink-0">
           <Link
-            href={`/documentos/${docId}/campos?version=V3`}
+            href={`/documentos/${docId}/campos?version=${effectiveEngine}`}
             className="h-9 px-3.5 rounded-full sylva-pill text-xs font-semibold text-[var(--foreground-secondary)] hover:text-[var(--foreground)] inline-flex items-center gap-1.5"
           >
             <TableProperties size={13} />
@@ -338,23 +347,21 @@ function DocumentVersionsContent({ docId }: { docId: string }) {
         </div>
       </header>
 
-      {/* Estado de Erro / Motor V2 */}
+      {/* Estado de Erro */}
       {error && (
         <div className="sylva-card p-5 border border-[var(--tone-warning-border)] tone-warning rounded-2xl flex items-start gap-3">
           <AlertTriangle size={18} className="shrink-0 mt-0.5" />
           <div className="space-y-1 text-sm">
             <p className="font-bold">Não foi possível carregar a comparação</p>
             <p className="text-xs opacity-90">{error}</p>
-            {effectiveEngine === 'V2' && (
-              <div className="pt-2">
-                <Link
-                  href={`/documentos/${docId}/versoes?engine=V3`}
-                  className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[var(--card-solid)] border border-[var(--border)] text-xs font-semibold text-[var(--foreground)]"
-                >
-                  Tentar no Editor 3.0 (V3)
-                </Link>
-              </div>
-            )}
+            <div className="pt-2">
+              <Link
+                href={`/documentos/${docId}/versoes?engine=${alternateEngine}`}
+                className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[var(--card-solid)] border border-[var(--border)] text-xs font-semibold text-[var(--foreground)]"
+              >
+                Tentar no {alternateEngineLabel}
+              </Link>
+            </div>
           </div>
         </div>
       )}

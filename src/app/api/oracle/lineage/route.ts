@@ -537,6 +537,19 @@ export async function GET(request: Request) {
       if (missingAfterV2Details.length > 0) {
         await queryV2Headers(missingAfterV2Details);
       }
+      // Ponte híbrida V3 para origens HTML5 referenciadas por documentos V2
+      const missingFromV2 = allInvolved.filter((id) => !docMap.has(id));
+      if (missingFromV2.length > 0) {
+        try {
+          await queryV3Details(missingFromV2);
+          const stillMissingV3 = missingFromV2.filter((id) => !docMap.has(id));
+          if (stillMissingV3.length > 0) {
+            await queryV3Headers(stillMissingV3);
+          }
+        } catch (v3Err) {
+          console.warn('[Lineage API] Fallback híbrido V3 indisponível no ambiente V2:', v3Err);
+        }
+      }
     }
 
     // Documentos que não existem em nenhuma base consultada -> Vínculo Quebrado real
@@ -701,6 +714,7 @@ export async function GET(request: Request) {
 
       const sourceDoc = docMap.get(p.sourceDocId);
       const isHybridV2 = engine === 'V3' && Boolean(sourceDoc?.isLegacyV2);
+      const isHybridV3 = engine === 'V2' && sourceDoc?.engineOrigin === 'V3';
       const isBroken = Boolean(sourceDoc?.isBroken);
       const hasFieldActions = p.fieldsMap.some((f) => f.originKind === 'FIELD_ACTION');
       const hasDocRules = p.fieldsMap.some((f) => f.originKind === 'DOC_RULE');
@@ -711,7 +725,9 @@ export async function GET(request: Request) {
         ? `⚠️ ${baseLabel} (Quebrado)`
         : isHybridV2
           ? `${baseLabel} (Legado V2)`
-          : baseLabel;
+          : isHybridV3
+            ? `${baseLabel} (Editor V3)`
+            : baseLabel;
 
       executiveEdges.push({
         id: `edge_${key}`,
@@ -724,6 +740,7 @@ export async function GET(request: Request) {
         hasFieldActions,
         hasDocRules,
         isHybridV2,
+        isHybridV3,
         isBroken,
       });
     });

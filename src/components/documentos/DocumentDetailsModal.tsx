@@ -9,7 +9,7 @@ import {
   Search, ListFilter, Zap, SlidersHorizontal, TableProperties,
   Download, Sparkles, RefreshCw, Printer, ChevronLeft, ChevronRight,
   ChevronsLeft, ChevronsRight, Users, CheckCircle2, FlaskConical, History,
-  GitCompareArrows
+  GitCompareArrows, Box
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import {
@@ -26,6 +26,13 @@ export interface ProfileItem {
   NM_TITULO?: string;
   DS_PERFIL_AMBULATORIAL: string;
   EMPRESA: string;
+}
+
+export interface DocumentObjectItem {
+  CD_OBJETO: number | string;
+  NM_OBJETO: string;
+  TP_OBJETO?: string | null;
+  NR_VERSAO?: number | string | null;
 }
 
 export type DocumentDetailsTab = 'specs' | 'history' | 'actions' | 'rules' | 'fields' | 'profiles';
@@ -52,6 +59,9 @@ interface DocumentDetailsModalProps {
   profiles?: ProfileItem[];
   profilesLoading?: boolean;
   profilesError?: string | null;
+  docObjects?: DocumentObjectItem[];
+  docObjectsLoading?: boolean;
+  docObjectsError?: string | null;
   onRefresh?: () => void;
 }
 
@@ -166,6 +176,9 @@ export function DocumentDetailsModal({
   profiles = [],
   profilesLoading = false,
   profilesError = null,
+  docObjects = [],
+  docObjectsLoading = false,
+  docObjectsError = null,
   onRefresh
 }: DocumentDetailsModalProps) {
   const [activeTab, setActiveTab] = useState<DocumentDetailsTab>(initialTab);
@@ -193,6 +206,7 @@ export function DocumentDetailsModal({
 
   // Filtro da aba de Histórico de Versões
   const [historyFilter, setHistoryFilter] = useState<'ALL' | VersionLifecycle>('ALL');
+  const [showAllObjects, setShowAllObjects] = useState(false);
 
   // Sincroniza aba inicial quando o modal abre ou troca de documento
   useEffect(() => {
@@ -206,6 +220,7 @@ export function DocumentDetailsModal({
       setFieldsSearchTerm('');
       setSelectedFieldType('ALL');
       setHistoryFilter('ALL');
+      setShowAllObjects(false);
     }
   }, [open, docId, initialTab]);
 
@@ -222,7 +237,7 @@ export function DocumentDetailsModal({
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [open, onClose]);
 
-  const isAnyLoading = loading || actionsLoading || rulesLoading || fieldsLoading || profilesLoading;
+  const isAnyLoading = loading || actionsLoading || rulesLoading || fieldsLoading || profilesLoading || docObjectsLoading;
   const resolvedDocTitle = docName || metadata[0]?.DESCRICAO_DOCUMENTO || `Documento #${docId || ''}`;
 
   // Versões únicas das regras
@@ -563,6 +578,18 @@ export function DocumentDetailsModal({
           { Campo: 'Qtd. Campos (Tela)', Valor: activeSpecs?.QUANTIDADE_CAMPOS ?? 0 },
           { Campo: 'Qtd. Vínculos SQL', Valor: actions.length },
           { Campo: 'Qtd. Perfis Vinculados', Valor: profiles.length },
+          {
+            Campo: 'Objetos de Banco (PAGU_OBJETO)',
+            Valor:
+              docObjects.length > 0
+                ? docObjects
+                    .map(
+                      (o) =>
+                        `${o.CD_OBJETO} - ${o.NM_OBJETO} (${o.TP_OBJETO || 'N/A'} • Editor ${o.NR_VERSAO ?? (docVersion === 'V2' ? 2 : 3)})`
+                    )
+                    .join(' | ')
+                : 'Nenhum',
+          },
           { Campo: 'Data da Exportação', Valor: new Date().toLocaleString('pt-BR') }
         ],
       });
@@ -638,6 +665,27 @@ export function DocumentDetailsModal({
           Unidade_Empresa: p.EMPRESA || ''
         }));
         sheets.push({ name: 'Perfis_Vinculados', rows: profRows });
+      }
+
+      // 7. Objetos de Banco Vinculados (PAGU_OBJETO)
+      if (docObjects.length > 0) {
+        const objRows = docObjects.map((o) => {
+          const verStr = String(o.NR_VERSAO ?? '').trim();
+          const editorLabel =
+            verStr === '3'
+              ? 'Editor 3.0 (V3)'
+              : verStr === '2' || !verStr
+                ? 'Editor 2.0 (V2)'
+                : `Versão ${verStr}`;
+          return {
+            CD_OBJETO: o.CD_OBJETO,
+            NM_OBJETO: o.NM_OBJETO,
+            TP_OBJETO: o.TP_OBJETO || '',
+            NR_VERSAO: o.NR_VERSAO ?? '',
+            Editor: editorLabel,
+          };
+        });
+        sheets.push({ name: 'Objetos_Banco', rows: objRows });
       }
 
       await exportWorkbookToXlsx(
@@ -814,23 +862,25 @@ export function DocumentDetailsModal({
           {activeTab === 'specs' && (
             loading ? (
               <div className="space-y-4 py-4">
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-                  <div className="skeleton h-28 rounded-[20px]" />
-                  <div className="skeleton h-28 rounded-[20px]" />
-                  <div className="skeleton h-28 rounded-[20px]" />
+                <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3">
+                  <div className="skeleton h-28 rounded-[18px]" />
+                  <div className="skeleton h-28 rounded-[18px]" />
+                  <div className="skeleton h-28 rounded-[18px]" />
+                  <div className="skeleton h-28 rounded-[18px]" />
+                  <div className="skeleton h-28 rounded-[18px]" />
                 </div>
                 <div className="skeleton h-40 rounded-[20px]" />
               </div>
             ) : activeSpecs ? (
               <div className="space-y-5">
-                {/* 4 Tinted Summary Cards Bento */}
-                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-                  <div className="sylva-card-slate rounded-[20px] p-4 flex flex-col justify-between">
+                {/* 5 Tinted Summary Cards Bento */}
+                <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-5 gap-3">
+                  <div className="sylva-card-slate rounded-[18px] p-3.5 flex flex-col justify-between min-w-0">
                     <div>
-                      <span className="text-[11px] font-medium text-[var(--tint-slate-muted)] block">
-                        {hasPublishedVersion ? 'Versão publicada (ativa)' : 'Última versão (sem publicação)'}
+                      <span className="text-[11px] font-medium text-[var(--tint-slate-muted)] block truncate">
+                        {hasPublishedVersion ? 'Versão publicada' : 'Última versão'}
                       </span>
-                      <span className="text-2xl font-bold font-mono text-[var(--tint-slate-fg)] mt-1 block">
+                      <span className="text-xl xl:text-2xl font-bold font-mono text-[var(--tint-slate-fg)] mt-1 block">
                         v{activeSpecs.VALOR_VERSAO || '1.0'}
                       </span>
                     </div>
@@ -854,12 +904,12 @@ export function DocumentDetailsModal({
                     </div>
                   </div>
 
-                  <div className="sylva-card-olive rounded-[20px] p-4 flex flex-col justify-between">
+                  <div className="sylva-card-olive rounded-[18px] p-3.5 flex flex-col justify-between min-w-0">
                     <div>
-                      <span className="text-[11px] font-medium text-[var(--tint-olive-muted)] block">
+                      <span className="text-[11px] font-medium text-[var(--tint-olive-muted)] block truncate">
                         Regras no Editor
                       </span>
-                      <span className="text-2xl font-bold font-mono text-[var(--tint-olive-fg)] mt-1 block">
+                      <span className="text-xl xl:text-2xl font-bold font-mono text-[var(--tint-olive-fg)] mt-1 block">
                         {activeSpecs.QUANTIDADE_REGRAS ?? rules.length}
                       </span>
                     </div>
@@ -868,21 +918,21 @@ export function DocumentDetailsModal({
                       onClick={() => setActiveTab('rules')}
                       className="mt-2 pt-2 border-t border-[var(--tint-olive-border)] text-[11px] font-semibold text-[var(--tint-olive-fg)] flex items-center justify-between cursor-pointer"
                     >
-                      <span>Inspecionar regras</span>
+                      <span className="truncate">Inspecionar regras</span>
                       <span>→</span>
                     </button>
                   </div>
 
-                  <div className="sylva-card-mocha rounded-[20px] p-4 flex flex-col justify-between">
+                  <div className="sylva-card-mocha rounded-[18px] p-3.5 flex flex-col justify-between min-w-0">
                     <div>
-                      <span className="text-[11px] font-medium text-[var(--tint-mocha-muted)] block">
+                      <span className="text-[11px] font-medium text-[var(--tint-mocha-muted)] block truncate">
                         Campos (Tela)
                       </span>
-                      <span className="text-2xl font-bold font-mono text-[var(--tint-mocha-fg)] mt-1 block">
+                      <span className="text-xl xl:text-2xl font-bold font-mono text-[var(--tint-mocha-fg)] mt-1 block">
                         {activeSpecs.QUANTIDADE_CAMPOS ?? 0}
                       </span>
                       {relatorioSpecs?.QUANTIDADE_CAMPOS && (
-                        <span className="text-[10.5px] text-[var(--tint-mocha-muted)] mt-0.5 block">
+                        <span className="text-[10.5px] text-[var(--tint-mocha-muted)] mt-0.5 block truncate">
                           +{relatorioSpecs.QUANTIDADE_CAMPOS} no Relatório
                         </span>
                       )}
@@ -895,17 +945,17 @@ export function DocumentDetailsModal({
                       }}
                       className="mt-2 pt-2 border-t border-[var(--tint-mocha-border)] text-[11px] font-semibold text-[var(--tint-mocha-fg)] flex items-center justify-between cursor-pointer"
                     >
-                      <span>Ver campos de Tela</span>
+                      <span className="truncate">Ver campos de Tela</span>
                       <span>→</span>
                     </button>
                   </div>
 
-                  <div className="sylva-glass rounded-[20px] p-4 flex flex-col justify-between">
+                  <div className="sylva-glass rounded-[18px] p-3.5 flex flex-col justify-between min-w-0">
                     <div>
-                      <span className="text-[11px] font-medium text-[var(--muted)] block">
+                      <span className="text-[11px] font-medium text-[var(--muted)] block truncate">
                         Perfis Vinculados
                       </span>
-                      <span className="text-2xl font-bold font-mono text-[var(--foreground)] mt-1 block">
+                      <span className="text-xl xl:text-2xl font-bold font-mono text-[var(--foreground)] mt-1 block">
                         {profilesLoading ? '...' : profiles.length}
                       </span>
                     </div>
@@ -914,10 +964,128 @@ export function DocumentDetailsModal({
                       onClick={() => setActiveTab('profiles')}
                       className="mt-2 pt-2 border-t border-[var(--border-subtle)] text-[11px] font-semibold text-[var(--accent-ink)] flex items-center justify-between cursor-pointer"
                     >
-                      <span>Ver perfis vinculados</span>
+                      <span className="truncate">Ver perfis vinculados</span>
                       <span>→</span>
                     </button>
                   </div>
+
+                  {/* 5º Card Bento: Objeto de Banco (PAGU_OBJETO) */}
+                  {(() => {
+                    const primaryObj = docObjects[0];
+                    const objCode = primaryObj ? String(primaryObj.CD_OBJETO ?? '') : '';
+                    const copyKey = `obj_card_${objCode}`;
+                    const isObjCopied = copiedId === copyKey;
+                    const rawVer = primaryObj ? String(primaryObj.NR_VERSAO ?? '').trim() : '';
+                    const verShort =
+                      rawVer === '3'
+                        ? 'v3'
+                        : rawVer === '2' || !rawVer
+                          ? 'v2'
+                          : `v${rawVer}`;
+                    const verTitle =
+                      rawVer === '3'
+                        ? 'Editor 3.0 (v3)'
+                        : rawVer === '2' || !rawVer
+                          ? 'Editor 2.0 (v2)'
+                          : `Editor ${verShort}`;
+
+                    return (
+                      <div className="sylva-glass rounded-[18px] p-3.5 flex flex-col justify-between min-w-0 sm:col-span-2 md:col-span-1">
+                        <div className="min-w-0">
+                          <span className="text-[11px] font-medium text-[var(--muted)] block truncate">
+                            Objeto de Banco
+                          </span>
+
+                          {docObjectsLoading ? (
+                            <span className="text-xl xl:text-2xl font-bold font-mono text-[var(--foreground)] mt-1 block">
+                              ...
+                            </span>
+                          ) : docObjectsError ? (
+                            <span
+                              title={docObjectsError}
+                              className="text-base font-bold text-[var(--tone-warning-fg)] mt-1.5 block truncate"
+                            >
+                              Indisponível
+                            </span>
+                          ) : !primaryObj ? (
+                            <>
+                              <span className="text-xl xl:text-2xl font-bold font-mono text-[var(--muted)] mt-1 block">
+                                —
+                              </span>
+                              <span className="text-[10.5px] text-[var(--muted)] mt-0.5 block truncate">
+                                Sem vínculo PAGU
+                              </span>
+                            </>
+                          ) : (
+                            <>
+                              <div className="mt-1 flex items-center gap-1.5 flex-wrap">
+                                <button
+                                  type="button"
+                                  onClick={() => copyToClipboard(objCode, copyKey)}
+                                  title="Copiar código do objeto (CD_OBJETO)"
+                                  className="inline-flex items-center gap-1 text-xl xl:text-2xl font-bold font-mono text-[var(--foreground)] hover:text-[var(--accent-ink)] transition-colors cursor-pointer"
+                                >
+                                  <span>#{objCode}</span>
+                                  {isObjCopied ? (
+                                    <Check size={13} className="text-[var(--accent-ink)] shrink-0" />
+                                  ) : (
+                                    <Copy size={12} className="text-[var(--muted)] shrink-0" />
+                                  )}
+                                </button>
+                                {docObjects.length > 1 && (
+                                  <span className="px-1.5 py-0.5 rounded-full text-[9.5px] font-mono font-bold bg-[var(--accent)] text-[var(--accent-ink)] border border-[var(--tint-olive-border)]">
+                                    +{docObjects.length - 1}
+                                  </span>
+                                )}
+                              </div>
+                              <p
+                                className="text-[10.5px] font-medium text-[var(--foreground-secondary)] mt-0.5 truncate"
+                                title={primaryObj.NM_OBJETO}
+                              >
+                                {primaryObj.NM_OBJETO || `Objeto #${objCode}`}
+                              </p>
+                            </>
+                          )}
+                        </div>
+
+                        {docObjectsError ? (
+                          <div
+                            title={docObjectsError}
+                            className="mt-2 pt-2 border-t border-[var(--border-subtle)] text-[11px] font-semibold text-[var(--tone-warning-fg)] truncate"
+                          >
+                            Verificar grant
+                          </div>
+                        ) : !primaryObj ? (
+                          <div className="mt-2 pt-2 border-t border-[var(--border-subtle)] text-[11px] text-[var(--muted)] truncate">
+                            DBAMV.PAGU_OBJETO
+                          </div>
+                        ) : docObjects.length > 1 ? (
+                          <button
+                            type="button"
+                            onClick={() => setShowAllObjects((prev) => !prev)}
+                            className="mt-2 pt-2 border-t border-[var(--border-subtle)] text-[11px] font-semibold text-[var(--accent-ink)] flex items-center justify-between cursor-pointer"
+                          >
+                            <span className="truncate">
+                              {showAllObjects ? 'Recolher objetos' : `Ver todos (${docObjects.length})`}
+                            </span>
+                            <span>{showAllObjects ? '↑' : '↓'}</span>
+                          </button>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => copyToClipboard(objCode, copyKey)}
+                            title={`${verTitle} • Clique para copiar #${objCode}`}
+                            className="mt-2 pt-2 border-t border-[var(--border-subtle)] text-[11px] font-semibold text-[var(--accent-ink)] flex items-center justify-between gap-1.5 cursor-pointer"
+                          >
+                            <span className="font-mono text-[var(--foreground-secondary)] truncate">
+                              {primaryObj.TP_OBJETO || 'PAGU'} · {verShort}
+                            </span>
+                            <span className="shrink-0">{isObjCopied ? 'Copiado' : 'Copiar'}</span>
+                          </button>
+                        )}
+                      </div>
+                    );
+                  })()}
                 </div>
 
                 {/* Estrutura do Layout */}
@@ -964,6 +1132,73 @@ export function DocumentDetailsModal({
                     </div>
                   </div>
                 </div>
+
+                {/* Painel expansível exibido apenas quando houver múltiplos objetos vinculados */}
+                {showAllObjects && docObjects.length > 1 && (
+                  <div className="sylva-glass rounded-[20px] p-5 space-y-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <h4 className="text-[10.5px] font-bold text-[var(--muted)] uppercase tracking-wider flex items-center gap-1.5">
+                        <Box size={13} className="text-[var(--accent-ink)]" />
+                        <span>Todos os objetos de banco vinculados ({docObjects.length})</span>
+                      </h4>
+                      <button
+                        type="button"
+                        onClick={() => setShowAllObjects(false)}
+                        className="text-[11px] font-semibold text-[var(--muted)] hover:text-[var(--foreground)] cursor-pointer"
+                      >
+                        Recolher ↑
+                      </button>
+                    </div>
+
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                      {docObjects.map((obj, idx) => {
+                        const objCode = String(obj.CD_OBJETO ?? '');
+                        const copyKey = `obj_${objCode}_${idx}`;
+                        const isCopied = copiedId === copyKey;
+                        const verStr = String(obj.NR_VERSAO ?? '').trim();
+                        const editorBadge =
+                          verStr === '3'
+                            ? { label: 'Editor 3.0 (v3)', cls: 'tone-success' }
+                            : verStr === '2' || !verStr
+                              ? { label: verStr ? 'Editor 2.0 (v2)' : 'Editor 2.0 (legado)', cls: 'tone-warning' }
+                              : { label: `Editor v${verStr}`, cls: 'tone-neutral' };
+
+                        return (
+                          <div
+                            key={copyKey}
+                            className="p-3.5 rounded-2xl bg-[var(--card-subtle)] border border-[var(--border)] flex flex-col gap-2"
+                          >
+                            <div className="flex items-start justify-between gap-2">
+                              <p className="text-xs font-bold text-[var(--foreground)] leading-snug break-words min-w-0">
+                                {obj.NM_OBJETO || `Objeto #${objCode}`}
+                              </p>
+                              <button
+                                type="button"
+                                onClick={() => copyToClipboard(objCode, copyKey)}
+                                title="Copiar código do objeto (CD_OBJETO)"
+                                className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-[var(--accent)] text-[var(--accent-ink)] border border-[var(--tint-olive-border)] font-mono text-[10.5px] font-bold shrink-0 cursor-pointer hover:brightness-105 transition-all"
+                              >
+                                <span>#{objCode}</span>
+                                {isCopied ? <Check size={11} /> : <Copy size={11} className="opacity-70" />}
+                              </button>
+                            </div>
+
+                            <div className="flex flex-wrap items-center gap-1.5 text-[10.5px]">
+                              {obj.TP_OBJETO && (
+                                <span className="px-2 py-0.5 rounded-full font-mono font-bold uppercase border tone-info">
+                                  {obj.TP_OBJETO}
+                                </span>
+                              )}
+                              <span className={cn('px-2 py-0.5 rounded-full font-bold border', editorBadge.cls)}>
+                                {editorBadge.label}
+                              </span>
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
               </div>
             ) : (
               <div className="py-16 text-center text-[var(--muted)] sylva-glass rounded-[20px]">
@@ -1016,8 +1251,8 @@ export function DocumentDetailsModal({
                 (historyVersions.find((v) => v.versionNumber < defaultTargetVer) ??
                   groupedVersions.find((v) => v.versionNumber !== defaultTargetVer))
                   ?.versionNumber ?? defaultTargetVer;
-              const canCompareV3 =
-                docVersion === 'V3' && Boolean(docId) && groupedVersions.length >= 2;
+              const normalizedEngine: 'V2' | 'V3' = docVersion === 'V2' ? 'V2' : 'V3';
+              const canCompareVersions = Boolean(docId) && groupedVersions.length >= 2;
               const publishedVerNum = publishedVersions[0]?.versionNumber;
 
               const renderVersionCard = (ver: GroupedDocumentVersion) => {
@@ -1029,7 +1264,7 @@ export function DocumentDetailsModal({
                       ? FlaskConical
                       : History;
                 const showDiffVsPublished =
-                  canCompareV3 &&
+                  canCompareVersions &&
                   publishedVerNum !== undefined &&
                   ver.versionNumber !== publishedVerNum;
 
@@ -1083,7 +1318,7 @@ export function DocumentDetailsModal({
                       <div className="flex items-center gap-2 ml-auto">
                         {showDiffVsPublished && (
                           <Link
-                            href={`/documentos/${docId}/versoes?base=${ver.versionNumber}&target=${publishedVerNum}&engine=V3`}
+                            href={`/documentos/${docId}/versoes?base=${ver.versionNumber}&target=${publishedVerNum}&engine=${normalizedEngine}`}
                             className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10.5px] font-semibold bg-[var(--card-solid)] border border-[var(--border)] text-[var(--foreground)] hover:border-[var(--lime)] transition-colors"
                             title={`Comparar v${ver.versionNumber} com a versão publicada v${publishedVerNum}`}
                           >
@@ -1141,9 +1376,9 @@ export function DocumentDetailsModal({
                     </div>
 
                     <div className="flex items-center gap-2 ml-auto">
-                      {canCompareV3 && (
+                      {canCompareVersions && (
                         <Link
-                          href={`/documentos/${docId}/versoes?base=${defaultBaseVer}&target=${defaultTargetVer}&engine=V3`}
+                          href={`/documentos/${docId}/versoes?base=${defaultBaseVer}&target=${defaultTargetVer}&engine=${normalizedEngine}`}
                           className="px-3 py-1 rounded-full bg-[var(--lime)] text-[var(--lime-ink)] hover:brightness-105 text-[11px] font-bold inline-flex items-center gap-1.5 transition-all"
                         >
                           <GitCompareArrows size={12} />

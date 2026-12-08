@@ -1,9 +1,11 @@
-﻿import { NextResponse } from 'next/server';
+import { NextResponse } from 'next/server';
 import { getData } from '@/lib/storage';
 import { executeQuery } from '@/lib/oracle';
 import { requireAuth } from '@/lib/auth-guard';
 
-const DEFAULT_SLA_QUERY = `
+function getDefaultSlaQuery(isV3: boolean): string {
+  const schema = isV3 ? 'EDITOR.EDITOR_DOCUMENTO' : 'DBAMV.EDITOR_DOCUMENTO';
+  return `
 SELECT 
     CASE 
         WHEN (PDC.DH_FECHAMENTO - PDC.DH_CRIACAO) * 24 <= 2 THEN '0-2h'
@@ -16,10 +18,15 @@ SELECT
 FROM 
     DBAMV.PW_DOCUMENTO_CLINICO PDC
 JOIN 
+    DBAMV.PW_EDITOR_CLINICO PEC ON PEC.CD_DOCUMENTO_CLINICO = PDC.CD_DOCUMENTO_CLINICO
+JOIN 
+    ${schema} ED ON TO_CHAR(ED.CD_DOCUMENTO) = TO_CHAR(PEC.CD_DOCUMENTO)
+JOIN 
     DBAMV.ATENDIME A ON A.CD_ATENDIMENTO = PDC.CD_ATENDIMENTO
 WHERE 
     A.CD_MULTI_EMPRESA = :ID
     AND PDC.TP_STATUS = 'ASSINADO'
+    AND ED.CD_TIPO_ITEM = 13
     AND PDC.DH_CRIACAO >= TRUNC(SYSDATE) - 30
 GROUP BY 
     CASE 
@@ -30,6 +37,7 @@ GROUP BY
         ELSE 'Mais de 24h'
     END
 `;
+}
 
 export async function GET(request: Request) {
   const auth = await requireAuth();
@@ -56,7 +64,7 @@ export async function GET(request: Request) {
   try {
     const slaSql = (isV3 && (data as any).analyticQueriesV3?.slaAssinatura)
       ? (data as any).analyticQueriesV3.slaAssinatura
-      : (data.analyticQueries?.slaAssinatura || DEFAULT_SLA_QUERY);
+      : (data.analyticQueries?.slaAssinatura || getDefaultSlaQuery(isV3));
 
     const numericHospitalId = isNaN(Number(hospitalId)) ? hospitalId : Number(hospitalId);
     const binds = /:ID\b/i.test(slaSql) ? { ID: numericHospitalId } : {};

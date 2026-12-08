@@ -37,6 +37,7 @@ export type SelfLoopEdgeType = Edge<SelfLoopEdgeData, 'selfLoop'>;
 export function resolveEdgeColor(rawEdge: ExecutiveEdgeData, isDark: boolean): string {
   if (rawEdge.isBroken) return isDark ? '#F43F5E' : '#BE123C';
   if (rawEdge.isHybridV2) return isDark ? '#FBBF24' : '#B45309';
+  if (rawEdge.isHybridV3) return isDark ? '#38BDF8' : '#0284C7';
   if (rawEdge.hasDocRules && !rawEdge.hasFieldActions) return isDark ? '#84BAF8' : '#1F4F86';
   return isDark ? '#CCF352' : '#4D6B0A';
 }

@@ -26,12 +26,18 @@ import {
   CalendarRange,
   Settings,
   Users,
+  LayoutGrid,
 } from 'lucide-react';
 import { PageHeader } from '@/components/ui/PageHeader';
 import { Badge } from '@/components/ui/badge';
 import { useUI } from '@/context/UIContext';
 import { DEFAULT_SQL_QUERIES } from '@/lib/default-queries';
 import { cn } from '@/lib/utils';
+import {
+  APP_MODULES,
+  normalizeEnabledPages,
+  type AppModuleKey,
+} from '@/lib/modules';
 import {
   SqlQueryEditorModal,
   type SqlQueryEditorTarget,
@@ -642,6 +648,7 @@ interface StorageApiResponse {
   docRulesQuery?: string;
   docRulesQueryV3?: string;
   enabledQueries?: Record<string, boolean>;
+  enabledPages?: Partial<Record<string, boolean>>;
   cardSettings?: Record<string, { title?: string }>;
   reportBaseUrl?: string;
   auditDays?: number;
@@ -697,7 +704,7 @@ function extractSqlValuesFromStorage(storage: StorageApiResponse): Record<string
 export function ConfiguracoesHub() {
   const router = useRouter();
   const searchParams = useSearchParams();
-  const { clearCache, setActiveConnInfo, activeConnInfo } = useUI();
+  const { clearCache, setActiveConnInfo, activeConnInfo, enabledPages, setEnabledPages } = useUI();
 
   const rawTab = searchParams.get('tab');
   const activeTab: SettingsTab = (VALID_TABS as readonly string[]).includes(rawTab || '')
@@ -721,6 +728,7 @@ export function ConfiguracoesHub() {
   const [auditDocId, setAuditDocId] = useState<string>('0');
   const [auditSchemaOwner, setAuditSchemaOwner] = useState('DBAMV');
   const [ddlModalOpen, setDdlModalOpen] = useState(false);
+  const [togglingPageKey, setTogglingPageKey] = useState<AppModuleKey | null>(null);
 
   // Hospitais / Empresas
   const [hospitalsMapping, setHospitalsMapping] = useState<HospitalMappingItem[]>([]);
@@ -747,6 +755,7 @@ export function ConfiguracoesHub() {
       const storage: StorageApiResponse = await res.json();
       setSqlByKey(extractSqlValuesFromStorage(storage));
       setEnabledQueries(storage.enabledQueries || {});
+      setEnabledPages(normalizeEnabledPages(storage.enabledPages));
       setCardSettings(storage.cardSettings || {});
       setReportBaseUrl(
         storage.reportBaseUrl || 'http://dev3-mvh5.acsc.org.br:84/mveditor/report?regId='
@@ -785,7 +794,7 @@ export function ConfiguracoesHub() {
     } finally {
       setIsInitialLoading(false);
     }
-  }, []);
+  }, [setEnabledPages]);
 
   useEffect(() => {
     loadConfigData();
@@ -828,6 +837,46 @@ export function ConfiguracoesHub() {
       notify('Visibilidade da consulta atualizada.');
     } catch {
       notify('Erro ao salvar visibilidade.', 'error');
+    }
+  };
+
+  const handleTogglePage = async (moduleKey: AppModuleKey) => {
+    const modDef = APP_MODULES.find((m) => m.key === moduleKey);
+    const previous = { ...enabledPages };
+    const next = { ...enabledPages, [moduleKey]: !enabledPages[moduleKey] };
+
+    if (!APP_MODULES.some((m) => next[m.key])) {
+      notify('Pelo menos uma página operacional deve permanecer habilitada.', 'error');
+      return;
+    }
+
+    setTogglingPageKey(moduleKey);
+    setEnabledPages(next);
+    try {
+      const res = await fetch('/api/connections', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          type: 'SAVE_ENABLED_PAGES',
+          enabledPages: next,
+        }),
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok || json.error) {
+        throw new Error(json.error || 'Falha ao atualizar visibilidade da página.');
+      }
+      setEnabledPages(normalizeEnabledPages(json.enabledPages || next));
+      notify(
+        `Página "${modDef?.label || moduleKey}" ${next[moduleKey] ? 'habilitada' : 'desabilitada'} com sucesso.`
+      );
+    } catch (err: unknown) {
+      setEnabledPages(previous);
+      notify(
+        err instanceof Error ? err.message : 'Erro ao atualizar visibilidade da página.',
+        'error'
+      );
+    } finally {
+      setTogglingPageKey(null);
     }
   };
 
@@ -1119,7 +1168,7 @@ export function ConfiguracoesHub() {
           )}
         >
           <SlidersHorizontal size={14} />
-          <span>Parâmetros &amp; Report Web</span>
+          <span>Configurações Gerais</span>
         </button>
 
         <button
@@ -1453,6 +1502,99 @@ export function ConfiguracoesHub() {
         </div>
       ) : (
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-5 animate-in fade-in duration-200">
+          {/* Visibilidade de Páginas e Módulos */}
+          <div className="sylva-glass rounded-3xl p-6 space-y-4 lg:col-span-2">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-[var(--border-subtle)] pb-4">
+              <div className="flex items-center gap-3">
+                <div className="w-10 h-10 rounded-2xl bg-[var(--accent)] text-[var(--accent-ink)] border border-[var(--tint-olive-border)] flex items-center justify-center shrink-0">
+                  <LayoutGrid size={18} />
+                </div>
+                <div>
+                  <h2 className="text-sm font-bold text-[var(--foreground)]">
+                    Visibilidade de Páginas e Módulos
+                  </h2>
+                  <p className="text-xs text-[var(--foreground-secondary)]">
+                    Habilite ou desabilite páginas operacionais no menu lateral, na busca global (⌘K) e no acesso direto por URL.
+                  </p>
+                </div>
+              </div>
+              <Badge
+                variant="outline"
+                className="text-[11px] font-bold px-3 py-1 rounded-full border-[var(--tint-olive-border)] bg-[var(--accent)] text-[var(--accent-ink)] self-start sm:self-auto shrink-0"
+              >
+                {APP_MODULES.filter((m) => enabledPages[m.key] !== false).length} de {APP_MODULES.length} ativas
+              </Badge>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-3">
+              {APP_MODULES.map((mod) => {
+                const isEnabled = enabledPages[mod.key] !== false;
+                const isSaving = togglingPageKey === mod.key;
+                return (
+                  <button
+                    key={mod.key}
+                    type="button"
+                    disabled={isSaving}
+                    onClick={() => handleTogglePage(mod.key)}
+                    className={cn(
+                      'rounded-2xl p-4 border text-left transition-all flex flex-col justify-between gap-3 cursor-pointer disabled:opacity-60',
+                      isEnabled
+                        ? 'bg-[var(--card-subtle)] border-[var(--tint-olive-border)] hover:border-[var(--lime)]'
+                        : 'bg-[var(--card-bg)] border-[var(--border-subtle)] opacity-75 hover:opacity-100'
+                    )}
+                  >
+                    <div className="flex items-start justify-between gap-2 w-full">
+                      <div className="min-w-0">
+                        <h3 className="text-xs font-bold text-[var(--foreground)] truncate">
+                          {mod.label}
+                        </h3>
+                        <span className="text-[10px] font-mono text-[var(--muted)] block mt-0.5">
+                          {mod.href}
+                        </span>
+                      </div>
+
+                      <span
+                        className={cn(
+                          'w-9 h-5 rounded-full p-0.5 flex items-center transition-colors shrink-0',
+                          isEnabled ? 'bg-[var(--lime)] justify-end' : 'bg-[var(--border-strong)] justify-start'
+                        )}
+                      >
+                        <span
+                          className={cn(
+                            'w-4 h-4 rounded-full shadow-xs transition-transform',
+                            isEnabled ? 'bg-[#151513]' : 'bg-white'
+                          )}
+                        />
+                      </span>
+                    </div>
+
+                    <p className="text-[11px] text-[var(--foreground-secondary)] leading-relaxed line-clamp-2">
+                      {mod.description}
+                    </p>
+
+                    <div className="flex items-center justify-between pt-2 border-t border-[var(--border-subtle)] w-full">
+                      <span
+                        className={cn(
+                          'px-2 py-0.5 rounded-full text-[9.5px] font-bold uppercase border',
+                          isEnabled ? 'tone-success' : 'tone-neutral'
+                        )}
+                      >
+                        {isEnabled ? 'Ativa' : 'Desabilitada'}
+                      </span>
+                      <span className="text-[10.5px] font-semibold text-[var(--muted)]">
+                        {isSaving ? 'Salvando...' : isEnabled ? 'Clique para ocultar' : 'Clique para ativar'}
+                      </span>
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+
+            <p className="text-[11px] text-[var(--muted)]">
+              Observação: <strong className="text-[var(--foreground-secondary)]">Configurações</strong> (ADMIN) e <strong className="text-[var(--foreground-secondary)]">Auditoria LGPD</strong> (ADMIN / AUDITOR_LGPD) permanecem sempre acessíveis para administração e conformidade.
+            </p>
+          </div>
+
           {/* Report Web URL */}
           <div className="sylva-glass rounded-3xl p-6 space-y-4">
             <div className="flex items-center gap-3">

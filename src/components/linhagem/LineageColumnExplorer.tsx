@@ -350,13 +350,17 @@ export function LineageColumnExplorer({
         ? '#f43f5e'
         : edge.isHybridV2
           ? '#f59e0b'
-          : edge.hasDocRules && !edge.hasFieldActions
+          : edge.isHybridV3
             ? isDark
-              ? '#84BAF8'
-              : '#1F4F86'
-            : isDark
-              ? '#CCF352'
-              : '#4D6B0A';
+              ? '#38BDF8'
+              : '#0284C7'
+            : edge.hasDocRules && !edge.hasFieldActions
+              ? isDark
+                ? '#84BAF8'
+                : '#1F4F86'
+              : isDark
+                ? '#CCF352'
+                : '#4D6B0A';
 
       const isDimmed =
         (hoveredEdgeId !== null && hoveredEdgeId !== edge.id) ||
@@ -541,6 +545,9 @@ export function LineageColumnExplorer({
           <marker id="arrow-rose" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
             <path d="M 0 1.5 L 9 5 L 0 8.5 z" fill="#f43f5e" />
           </marker>
+          <marker id="arrow-cyan" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+            <path d="M 0 1.5 L 9 5 L 0 8.5 z" fill={isDark ? '#38BDF8' : '#0284C7'} />
+          </marker>
         </defs>
 
         {curves.map((c) => {
@@ -548,9 +555,11 @@ export function LineageColumnExplorer({
             ? 'url(#arrow-rose)'
             : c.edge.isHybridV2
               ? 'url(#arrow-amber)'
-              : c.edge.hasDocRules && !c.edge.hasFieldActions
-                ? 'url(#arrow-sky)'
-                : 'url(#arrow-lime)';
+              : c.edge.isHybridV3
+                ? 'url(#arrow-cyan)'
+                : c.edge.hasDocRules && !c.edge.hasFieldActions
+                  ? 'url(#arrow-sky)'
+                  : 'url(#arrow-lime)';
           return (
             <path
               key={c.id}
@@ -574,7 +583,7 @@ export function LineageColumnExplorer({
             ? 'tone-danger border-rose-500/40'
             : c.edge.isHybridV2
               ? 'tone-warning border-amber-500/40'
-              : c.edge.hasDocRules && !c.edge.hasFieldActions
+              : c.edge.isHybridV3 || (c.edge.hasDocRules && !c.edge.hasFieldActions)
                 ? 'tone-info'
                 : 'tone-success';
 

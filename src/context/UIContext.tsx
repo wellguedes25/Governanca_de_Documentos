@@ -11,6 +11,11 @@ import {
   type PeriodDays,
   type PeriodFilter,
 } from '@/lib/period';
+import {
+  DEFAULT_ENABLED_PAGES,
+  normalizeEnabledPages,
+  type EnabledPagesMap,
+} from '@/lib/modules';
 
 export type AppTheme = 'dark' | 'light';
 
@@ -44,6 +49,9 @@ interface UIContextType {
   setCached: <T>(key: string, value: T, options?: { persistToSession?: boolean }) => void;
   clearCache: (prefix?: string) => void;
   confirmAction: (options: ConfirmOptions) => Promise<boolean>;
+  enabledPages: EnabledPagesMap;
+  setEnabledPages: (pages: EnabledPagesMap) => void;
+  refreshEnabledPages: () => Promise<void>;
 }
 
 const UIContext = createContext<UIContextType | undefined>(undefined);
@@ -78,6 +86,7 @@ export function UIProvider({ children }: { children: React.ReactNode }) {
   const [periodFilter, setPeriodFilterState] = useState<PeriodFilter>(DEFAULT_PERIOD_FILTER);
   const [isMounted, setIsMounted] = useState(false);
   const [activeConnInfo, setActiveConnInfo] = useState<ActiveConnInfo | null>(null);
+  const [enabledPages, setEnabledPagesState] = useState<EnabledPagesMap>(DEFAULT_ENABLED_PAGES);
   const [memoryCache] = useState<Map<string, { value: any; timestamp: number }>>(() => new Map());
   const [confirmState, setConfirmState] = useState<{
     open: boolean;
@@ -333,6 +342,23 @@ export function UIProvider({ children }: { children: React.ReactNode }) {
     setColumnWidths((prev) => ({ ...prev, [column]: width }));
   }, []);
 
+  const setEnabledPages = useCallback((pages: EnabledPagesMap) => {
+    setEnabledPagesState(normalizeEnabledPages(pages));
+  }, []);
+
+  const refreshEnabledPages = useCallback(async () => {
+    try {
+      const res = await fetch('/api/connections');
+      if (!res.ok) return;
+      const data = await res.json();
+      if (data?.enabledPages) {
+        setEnabledPagesState(normalizeEnabledPages(data.enabledPages));
+      }
+    } catch {
+      // Ignore network/auth errors during background sync
+    }
+  }, []);
+
   return (
     <UIContext.Provider
       value={{
@@ -359,6 +385,9 @@ export function UIProvider({ children }: { children: React.ReactNode }) {
         setCached,
         clearCache,
         confirmAction,
+        enabledPages,
+        setEnabledPages,
+        refreshEnabledPages,
       }}
     >
       {children}

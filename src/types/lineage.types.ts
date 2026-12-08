@@ -29,6 +29,7 @@ export interface ExecutiveEdgeData {
   hasFieldActions: boolean;
   hasDocRules: boolean;
   isHybridV2?: boolean;
+  isHybridV3?: boolean;
   isBroken?: boolean;
 }
 

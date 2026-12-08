@@ -273,21 +273,13 @@ export async function POST(request: Request) {
             FROM dbamv.editor_documento ed
             JOIN dbamv.editor_versao_documento evd ON evd.cd_documento = ed.cd_documento
             JOIN dbamv.editor_layout el            ON el.cd_versao_documento = evd.cd_versao_documento
-            JOIN dbamv.editor_tipo_layout etl      ON etl.cd_tipo_layout = el.cd_tipo_layout
+            LEFT JOIN dbamv.editor_tipo_layout etl ON etl.cd_tipo_layout = el.cd_tipo_layout
             JOIN dbamv.editor_layout_campo elc     ON elc.cd_layout = el.cd_layout
             JOIN dbamv.editor_campo ec             ON ec.cd_campo = elc.cd_campo
             LEFT JOIN dbamv.editor_tipo_visualizacao etv ON etv.cd_tipo_visualizacao = ec.cd_tipo_visualizacao
            WHERE ed.cd_documento = :CD_DOCUMENTO
-             AND etl.ds_identificador NOT IN ('CABECALHO', 'RODAPE')
-             AND (
-               evd.cd_tipo_versao IN (1, 3)
-               OR evd.vl_versao = (
-                 SELECT MAX(evd2.vl_versao)
-                   FROM dbamv.editor_versao_documento evd2
-                  WHERE evd2.cd_documento = ed.cd_documento
-               )
-             )
-           ORDER BY evd.vl_versao DESC, el.cd_tipo_layout, ec.ds_identificador
+             AND (etl.ds_identificador IS NULL OR etl.ds_identificador NOT IN ('CABECALHO', 'RODAPE'))
+           ORDER BY CASE WHEN evd.cd_tipo_versao = 3 THEN 1 ELSE 0 END DESC, evd.vl_versao DESC, NVL(el.cd_tipo_layout, 0), ec.ds_identificador
         `;
       } else {
         sql = `
@@ -312,14 +304,33 @@ export async function POST(request: Request) {
             FROM editor.editor_documento ed
             JOIN editor.editor_versao_documento evd ON evd.cd_documento = ed.cd_documento
             JOIN editor.editor_layout el            ON el.cd_versao_documento = evd.cd_versao_documento
-            JOIN editor.editor_tipo_layout etl      ON etl.cd_tipo_layout = el.cd_tipo_layout
+            LEFT JOIN editor.editor_tipo_layout etl ON etl.cd_tipo_layout = el.cd_tipo_layout
             JOIN editor.editor_layout_campo elc     ON elc.cd_layout = el.cd_layout
             JOIN editor.editor_campo ec             ON ec.cd_campo = elc.cd_campo
             LEFT JOIN editor.editor_tipo_visualizacao etv ON etv.cd_tipo_visualizacao = ec.cd_tipo_visualizacao
            WHERE ed.cd_documento = :CD_DOCUMENTO
-           ORDER BY NVL(evd.sn_publicado, 0) DESC, evd.vl_versao DESC, el.cd_tipo_layout, ec.ds_identificador
+             AND (etl.ds_identificador IS NULL OR etl.ds_identificador NOT IN ('CABECALHO', 'RODAPE'))
+           ORDER BY NVL(evd.sn_publicado, 0) DESC, evd.vl_versao DESC, NVL(el.cd_tipo_layout, 0), ec.ds_identificador
         `;
       }
+    } else if (body.query === 'DOC_OBJECTS') {
+      const versionFilter =
+        body.version === 'V2'
+          ? "(TRIM(TO_CHAR(pdo.nr_versao)) = '2' OR pdo.nr_versao IS NULL)"
+          : "TRIM(TO_CHAR(pdo.nr_versao)) = '3'";
+      sql = `
+        SELECT DISTINCT
+               po.cd_objeto   AS "CD_OBJETO",
+               po.nm_objeto   AS "NM_OBJETO",
+               po.tp_objeto   AS "TP_OBJETO",
+               pdo.nr_versao  AS "NR_VERSAO"
+          FROM dbamv.pw_documento_objeto pdo
+          JOIN dbamv.pagu_objeto po
+            ON pdo.cd_objeto = po.cd_objeto
+         WHERE pdo.cd_documento = :CD_DOCUMENTO
+           AND ${versionFilter}
+         ORDER BY po.cd_objeto ASC
+      `;
     } else if (body.query === 'AMBULATORY_PROFILES') {
       sql = data.ambulatoryProfilesQuery;
     } else if (body.query === 'AMBULATORY_PROFILE_DETAILS') {

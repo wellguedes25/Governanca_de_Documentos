@@ -86,22 +86,15 @@ async function handleLegacyGraphCompare(docId: string, vA: unknown, vB: unknown)
   });
 }
 
-async function handleV3VersionCompare(params: {
+async function handleVersionCompare(params: {
   docId: string;
   base?: number;
   target?: number;
   engine?: string;
 }) {
-  const engine = (params.engine || 'V3').toUpperCase();
-  if (engine === 'V2') {
-    return NextResponse.json(
-      {
-        error: 'A comparação detalhada de versões está disponível atualmente apenas para documentos do Editor 3.0 (V3).',
-        unsupportedEngine: true,
-      },
-      { status: 400 }
-    );
-  }
+  const engine: 'V2' | 'V3' = (params.engine || 'V3').toUpperCase() === 'V2' ? 'V2' : 'V3';
+  const isV2 = engine === 'V2';
+  const engineLabel = isV2 ? 'Editor 2.0 (V2)' : 'Editor 3.0 (V3)';
 
   if (!params.docId || !isValidDocId(params.docId)) {
     return NextResponse.json({ error: 'Parâmetro docId inválido ou ausente.' }, { status: 400 });
@@ -115,10 +108,12 @@ async function handleV3VersionCompare(params: {
   }
 
   if (isDemoConnection(activeConn)) {
-    return NextResponse.json(buildDemoVersionCompare(params.docId, params.base, params.target));
+    return NextResponse.json(buildDemoVersionCompare(params.docId, params.base, params.target, engine));
   }
 
-  const metadataSql = data.docMetadataQueryV3 || DEFAULT_SQL_QUERIES.docMetadataQueryV3;
+  const metadataSql = isV2
+    ? data.docMetadataQuery || DEFAULT_SQL_QUERIES.docMetadataQuery
+    : data.docMetadataQueryV3 || DEFAULT_SQL_QUERIES.docMetadataQueryV3;
   const metadataRows = (await executeQuery(
     activeConn,
     metadataSql,
@@ -128,14 +123,14 @@ async function handleV3VersionCompare(params: {
 
   if (!metadataRows || metadataRows.length === 0) {
     return NextResponse.json(
-      { error: `Nenhuma versão encontrada para o documento #${params.docId} no Editor 3.0 (V3).` },
+      { error: `Nenhuma versão encontrada para o documento #${params.docId} no ${engineLabel}.` },
       { status: 404 }
     );
   }
 
   const groupedVersions = groupMetadataByVersion(metadataRows);
   const versions: VersionSummary[] = groupedVersions.map((gv) => {
-    const meta = getVersionLifecycleMeta(gv.lifecycle, 'V3');
+    const meta = getVersionLifecycleMeta(gv.lifecycle, engine);
     return {
       versionNumber: gv.versionNumber,
       versionId: gv.versionId,
@@ -198,17 +193,39 @@ async function handleV3VersionCompare(params: {
       docId: params.docId,
       docName,
       docIdentifier,
-      engine: 'V3',
+      engine,
       versions,
       baseVersion,
       targetVersion,
       ...emptyDiff,
-      warnings: ['Este documento possui apenas uma versão cadastrada no Editor 3.0.'],
+      warnings: [`Este documento possui apenas uma versão cadastrada no ${engineLabel}.`],
     };
     return NextResponse.json(singleVersionResponse);
   }
 
-  const fieldsSql = `
+  const fieldsSql = isV2
+    ? `
+    SELECT evd.vl_versao                                      AS "VL_VERSAO",
+           ec.cd_campo                                        AS "CD_CAMPO",
+           ec.cd_metadado                                     AS "CD_METADADO",
+           ec.ds_identificador                                AS "DS_IDENTIFICADOR",
+           ec.ds_campo                                        AS "DS_CAMPO",
+           CASE WHEN UPPER(ec.sn_ativo) = 'S' THEN 1 ELSE 0 END AS "SN_ATIVO",
+           NVL(etv.ds_tipo_visualizacao, 'Desconhecido')      AS "DS_TIPO_VISUALIZACAO",
+           NVL(etl.cd_tipo_layout, 0)                         AS "CD_TIPO_LAYOUT",
+           NVL(etl.ds_tipo_layout, 'Layout Padrão')           AS "DS_TIPO_LAYOUT"
+      FROM dbamv.editor_versao_documento evd
+      JOIN dbamv.editor_layout el           ON el.cd_versao_documento = evd.cd_versao_documento
+      LEFT JOIN dbamv.editor_tipo_layout etl ON etl.cd_tipo_layout = el.cd_tipo_layout
+      JOIN dbamv.editor_layout_campo elc    ON elc.cd_layout = el.cd_layout
+      JOIN dbamv.editor_campo ec            ON ec.cd_campo = elc.cd_campo
+      LEFT JOIN dbamv.editor_tipo_visualizacao etv ON etv.cd_tipo_visualizacao = ec.cd_tipo_visualizacao
+     WHERE evd.cd_documento = :CD_DOCUMENTO
+       AND evd.vl_versao IN (:BASE_VER, :TARGET_VER)
+       AND (etl.ds_identificador IS NULL OR etl.ds_identificador NOT IN ('CABECALHO', 'RODAPE'))
+     ORDER BY evd.vl_versao DESC, NVL(etl.cd_tipo_layout, 0), ec.ds_identificador
+  `
+    : `
     SELECT evd.vl_versao                                      AS "VL_VERSAO",
            ec.cd_campo                                        AS "CD_CAMPO",
            ec.cd_metadado                                     AS "CD_METADADO",
@@ -230,7 +247,51 @@ async function handleV3VersionCompare(params: {
      ORDER BY evd.vl_versao DESC, NVL(etl.cd_tipo_layout, 0), ec.ds_identificador
   `;
 
-  const rulesSql = `
+  const rulesSql = isV2
+    ? `
+    SELECT evd.vl_versao                                      AS "VL_VERSAO",
+           er.cd_regra                                        AS "CD_REGRA",
+           elr.nr_ordem                                       AS "NUM_ORDEM",
+           er.ds_regra                                        AS "DS_REGRA",
+           CASE WHEN UPPER(er.sn_ativo) = 'S' THEN 1 ELSE 0 END AS "ATIVA",
+           NVL(etr.ds_identificador, 'AÇÃO')                  AS "TIPO_REGRA",
+           er.ds_mensagem                                     AS "DS_ALERTA",
+           NVL(etl.cd_tipo_layout, 0)                         AS "CD_TIPO_LAYOUT",
+           NVL(etl.ds_tipo_layout, 'Layout Padrão')           AS "DS_TIPO_LAYOUT",
+           (
+             SELECT LISTAGG(
+                      NVL2(etc.ds_identificador, etc.ds_identificador || ' ', '') ||
+                      ec_cond.ds_identificador || ' ' ||
+                      NVL(eto.ds_identificador, '') ||
+                      NVL2(erc_sub.vl_inicial, ' "' || erc_sub.vl_inicial || '"', '') ||
+                      NVL2(erc_sub.vl_final, ' .. "' || erc_sub.vl_final || '"', ''),
+                      ' '
+                    ) WITHIN GROUP (ORDER BY erc_sub.cd_regra_condicao ASC)
+               FROM dbamv.editor_regra_condicao erc_sub
+               LEFT JOIN dbamv.editor_tipo_conector etc ON erc_sub.cd_tipo_conector = etc.cd_tipo_conector
+               LEFT JOIN dbamv.editor_tipo_operacao eto ON erc_sub.cd_tipo_operacao = eto.cd_tipo_operacao
+               LEFT JOIN dbamv.editor_campo ec_cond ON erc_sub.cd_campo = ec_cond.cd_campo
+              WHERE erc_sub.cd_regra = er.cd_regra
+           )                                                  AS "CONDICAO",
+           (
+             SELECT LISTAGG(ec_sub.ds_identificador, ', ') WITHIN GROUP (ORDER BY ec_sub.ds_identificador)
+               FROM dbamv.editor_regra_campo erc_sub
+               JOIN dbamv.editor_campo ec_sub ON erc_sub.cd_campo = ec_sub.cd_campo
+              WHERE erc_sub.cd_regra = er.cd_regra
+           )                                                  AS "CAMPOS_AFETADOS",
+           er.ds_acao_sql                                     AS "SCRIPT"
+      FROM dbamv.editor_versao_documento evd
+      JOIN dbamv.editor_layout el           ON el.cd_versao_documento = evd.cd_versao_documento
+      LEFT JOIN dbamv.editor_tipo_layout etl ON etl.cd_tipo_layout = el.cd_tipo_layout
+      JOIN dbamv.editor_layout_regra elr    ON elr.cd_layout = el.cd_layout
+      JOIN dbamv.editor_regra er            ON er.cd_regra = elr.cd_regra
+      LEFT JOIN dbamv.editor_tipo_regra etr ON er.cd_tipo_regra = etr.cd_tipo_regra
+     WHERE evd.cd_documento = :CD_DOCUMENTO
+       AND evd.vl_versao IN (:BASE_VER, :TARGET_VER)
+       AND (etl.ds_identificador IS NULL OR etl.ds_identificador NOT IN ('CABECALHO', 'RODAPE'))
+     ORDER BY evd.vl_versao DESC, NVL(etl.cd_tipo_layout, 0), elr.nr_ordem ASC, er.cd_regra ASC
+  `
+    : `
     SELECT evd.vl_versao                                      AS "VL_VERSAO",
            er.cd_regra                                        AS "CD_REGRA",
            er.num_ordem                                       AS "NUM_ORDEM",
@@ -288,7 +349,32 @@ async function handleV3VersionCompare(params: {
      ORDER BY evd.vl_versao DESC, NVL(etl.cd_tipo_layout, 0), er.num_ordem ASC, er.cd_regra ASC
   `;
 
-  const sqlActionsSql = `
+  const sqlActionsSql = isV2
+    ? `
+    SELECT DISTINCT
+           evd.vl_versao                                      AS "VL_VERSAO",
+           NVL(etl.cd_tipo_layout, 0)                         AS "CD_TIPO_LAYOUT",
+           NVL(etl.ds_tipo_layout, 'Layout Padrão')           AS "DS_TIPO_LAYOUT",
+           ec.cd_campo                                        AS "CD_CAMPO",
+           ec.cd_metadado                                     AS "CD_METADADO",
+           ec.ds_identificador                                AS "DS_IDENTIFICADOR",
+           ec.ds_campo                                        AS "NOME_CAMPO",
+           ev.cd_propriedade                                  AS "CODIGO_PROPRIEDADE",
+           DBMS_LOB.SUBSTR(ev.lo_valor, 4000, 1)              AS "SCRIPT"
+      FROM dbamv.editor_versao_documento evd
+      JOIN dbamv.editor_layout el           ON el.cd_versao_documento = evd.cd_versao_documento
+      LEFT JOIN dbamv.editor_tipo_layout etl ON etl.cd_tipo_layout = el.cd_tipo_layout
+      JOIN dbamv.editor_layout_campo elc    ON elc.cd_layout = el.cd_layout
+      JOIN dbamv.editor_campo ec            ON ec.cd_campo = elc.cd_campo
+      JOIN dbamv.editor_campo_prop_val ev   ON ev.cd_campo = NVL(ec.cd_metadado, ec.cd_campo)
+     WHERE evd.cd_documento = :CD_DOCUMENTO
+       AND evd.vl_versao IN (:BASE_VER, :TARGET_VER)
+       AND (etl.ds_identificador IS NULL OR etl.ds_identificador NOT IN ('CABECALHO', 'RODAPE'))
+       AND ev.cd_propriedade = 4
+       AND ev.lo_valor IS NOT NULL
+     ORDER BY evd.vl_versao DESC, NVL(etl.cd_tipo_layout, 0), ec.ds_identificador
+  `
+    : `
     SELECT DISTINCT
            evd.vl_versao                                      AS "VL_VERSAO",
            NVL(etl.cd_tipo_layout, 0)                         AS "CD_TIPO_LAYOUT",
@@ -400,7 +486,7 @@ async function handleV3VersionCompare(params: {
     docId: params.docId,
     docName,
     docIdentifier,
-    engine: 'V3',
+    engine,
     versions,
     baseVersion,
     targetVersion,
@@ -422,7 +508,7 @@ export async function GET(request: Request) {
     const target = parseVersionNumber(searchParams.get('target'));
     const engine = searchParams.get('engine') || 'V3';
 
-    return await handleV3VersionCompare({ docId, base, target, engine });
+    return await handleVersionCompare({ docId, base, target, engine });
   } catch (error: unknown) {
     const msg = error instanceof Error ? error.message : 'Erro ao comparar versões do documento.';
     console.error('Error in GET /api/documentos/compare:', error);
@@ -452,7 +538,7 @@ export async function POST(request: Request) {
       return await handleLegacyGraphCompare(docId, body.vA, body.vB);
     }
 
-    return await handleV3VersionCompare({
+    return await handleVersionCompare({
       docId,
       base: parseVersionNumber(body?.base),
       target: parseVersionNumber(body?.target),

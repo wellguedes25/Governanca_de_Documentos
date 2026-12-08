@@ -13,7 +13,7 @@ import { Badge } from '@/components/ui/badge';
 import { DocumentosToolbar } from '@/components/documentos/DocumentosToolbar';
 import { DocumentosTable } from '@/components/documentos/DocumentosTable';
 import { DocumentosCardsGrid } from '@/components/documentos/DocumentosCardsGrid';
-import { DocumentDetailsModal, DocumentDetailsTab } from '@/components/documentos/DocumentDetailsModal';
+import { DocumentDetailsModal, DocumentDetailsTab, type DocumentObjectItem } from '@/components/documentos/DocumentDetailsModal';
 
 export default function DocumentosPage() {
   return (
@@ -56,7 +56,7 @@ function DocumentosContent() {
     setCurrentPage(1);
   }
   const [sortConfig, setSortConfig] = useState<{ key: string; direction: 'asc' | 'desc' | null }>({
-    key: docVersion === 'V3' ? 'ULT. GERAL' : 'ÚLTIMO USO',
+    key: 'ÚLTIMO USO',
     direction: 'desc'
   });
   const [pageSize, setPageSize] = useState<number>(25);
@@ -82,6 +82,10 @@ function DocumentosContent() {
   const [metadataFields, setMetadataFields] = useState<any[]>([]);
   const [metadataFieldsLoading, setMetadataFieldsLoading] = useState(false);
   const [metadataFieldsError, setMetadataFieldsError] = useState<string | null>(null);
+
+  const [docObjects, setDocObjects] = useState<DocumentObjectItem[]>([]);
+  const [docObjectsLoading, setDocObjectsLoading] = useState(false);
+  const [docObjectsError, setDocObjectsError] = useState<string | null>(null);
 
   const handleOpenDocumentModal = (code: string, name?: string, initialTab: DocumentDetailsTab = 'specs') => {
     setModalDoc({ id: code, name: name || `Documento #${code}`, initialTab });
@@ -291,6 +295,7 @@ function DocumentosContent() {
       fetchRules(modalDoc.id);
       fetchFields(modalDoc.id);
       fetchProfile(modalDoc.id);
+      fetchDocObjects(modalDoc.id);
     } else if (!modalOpen) {
       setMetadata([]);
       setMetadataError(null);
@@ -302,6 +307,8 @@ function DocumentosContent() {
       setMetadataFieldsError(null);
       setProfileData([]);
       setProfileError(null);
+      setDocObjects([]);
+      setDocObjectsError(null);
     }
   }, [modalDoc?.id, modalOpen, docVersion]);
 
@@ -312,6 +319,7 @@ function DocumentosContent() {
     fetchRules(modalDoc.id, true);
     fetchFields(modalDoc.id, true);
     fetchProfile(modalDoc.id, true);
+    fetchDocObjects(modalDoc.id, true);
   };
 
   async function fetchMetadata(docId: string, force = false) {
@@ -479,6 +487,47 @@ function DocumentosContent() {
     }
   }
 
+  async function fetchDocObjects(docId: string, force = false) {
+    const activeVersion = docVersion || 'V3';
+    const cacheKey = `doc_objects_${docId}_${activeVersion}`;
+    if (!force) {
+      const cached = getCached<DocumentObjectItem[]>(cacheKey);
+      if (cached) {
+        setDocObjects(cached);
+        setDocObjectsError(null);
+        return;
+      }
+    }
+    setDocObjectsLoading(true);
+    setDocObjectsError(null);
+    try {
+      const res = await fetch('/api/oracle/execute', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          query: 'DOC_OBJECTS',
+          version: activeVersion,
+          params: { CD_DOCUMENTO: String(docId).trim() },
+          forceRefresh: force
+        })
+      });
+      const result = await res.json();
+      if (!res.ok || result.error) {
+        setDocObjectsError(result.error || `Erro HTTP ${res.status} ao carregar objetos vinculados.`);
+        setDocObjects([]);
+      } else {
+        const rows = (result.rows || []) as DocumentObjectItem[];
+        setDocObjects(rows);
+        setCached(cacheKey, rows);
+      }
+    } catch {
+      setDocObjectsError('Falha na comunicação com o servidor.');
+      setDocObjects([]);
+    } finally {
+      setDocObjectsLoading(false);
+    }
+  }
+
   // --- Filtros e Ordenação ---
   const filteredData = useMemo(() => {
     let data = [...(oracleData || [])];
@@ -494,9 +543,14 @@ function DocumentosContent() {
 
     if (sortConfig.key && sortConfig.direction) {
       const sortKey = sortConfig.key;
+      const getSortValue = (row: Record<string, any>) => {
+        if (row[sortKey] !== undefined) return row[sortKey];
+        if (sortKey === 'ÚLTIMO USO' && row['ULT. GERAL'] !== undefined) return row['ULT. GERAL'];
+        return undefined;
+      };
       data.sort((a, b) => {
-        const valA = a[sortKey];
-        const valB = b[sortKey];
+        const valA = getSortValue(a);
+        const valB = getSortValue(b);
         if (valA === valB) return 0;
         if (valA === null || valA === undefined) return 1;
         if (valB === null || valB === undefined) return -1;
@@ -759,6 +813,9 @@ function DocumentosContent() {
         profiles={profileData}
         profilesLoading={profileLoading}
         profilesError={profileError}
+        docObjects={docObjects}
+        docObjectsLoading={docObjectsLoading}
+        docObjectsError={docObjectsError}
         onRefresh={handleRefreshModal}
       />
     </div>

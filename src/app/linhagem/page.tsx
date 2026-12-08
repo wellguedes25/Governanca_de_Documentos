@@ -312,6 +312,7 @@ function LineageFlowContent() {
             totalFields: e.totalFields,
             fieldsMap: e.fieldsMap || [],
             isHybridV2: e.isHybridV2,
+            isHybridV3: e.isHybridV3,
             isBroken: e.isBroken,
           };
         });
@@ -329,6 +330,7 @@ function LineageFlowContent() {
             totalFields: e.totalFields,
             fieldsMap: e.fieldsMap || [],
             isHybridV2: e.isHybridV2,
+            isHybridV3: e.isHybridV3,
             isBroken: e.isBroken,
           };
         });
@@ -367,6 +369,7 @@ function LineageFlowContent() {
         totalFields: edgeData.totalFields,
         fieldsMap: edgeData.fieldsMap || [],
         isHybridV2: edgeData.isHybridV2,
+        isHybridV3: edgeData.isHybridV3,
         isBroken: edgeData.isBroken,
       });
       setDrawerOpen(true);

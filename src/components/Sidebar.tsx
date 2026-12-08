@@ -26,21 +26,27 @@ import { useUI } from '@/context/UIContext';
 import { cn } from '@/lib/utils';
 import { useEffect, useRef, useState } from 'react';
 import { canAccessAdmin, canAccessAuditLogs, type UserRole } from '@/lib/rbac';
+import type { AppModuleKey } from '@/lib/modules';
 
 interface SidebarProps {
   mobileOpen?: boolean;
   onCloseMobile?: () => void;
 }
 
-const mainMenuItems = [
-  { href: '/dashboard', label: 'Visão Geral', icon: LayoutGrid },
-  { href: '/documentos', label: 'Catálogo', icon: FileText },
-  { href: '/perfis-clinicos', label: 'Perfis Clínicos', icon: Stethoscope },
-  { href: '/migracao', label: 'Migração', icon: ArrowLeftRight },
-  { href: '/linhagem', label: 'Linhagem', icon: GitFork },
-  { href: '/hospitais', label: 'Unidades', icon: Building2 },
-  { href: '/similaridade', label: 'Auditoria Similaridade', icon: Activity },
-  { href: '/dependencias-bi', label: 'Dependências BI', icon: BarChart3 },
+const mainMenuItems: Array<{
+  moduleKey: AppModuleKey;
+  href: string;
+  label: string;
+  icon: React.ComponentType<{ size?: number; strokeWidth?: number; className?: string }>;
+}> = [
+  { moduleKey: 'dashboard', href: '/dashboard', label: 'Visão Geral', icon: LayoutGrid },
+  { moduleKey: 'documentos', href: '/documentos', label: 'Catálogo', icon: FileText },
+  { moduleKey: 'perfis-clinicos', href: '/perfis-clinicos', label: 'Perfis Clínicos', icon: Stethoscope },
+  { moduleKey: 'migracao', href: '/migracao', label: 'Migração', icon: ArrowLeftRight },
+  { moduleKey: 'linhagem', href: '/linhagem', label: 'Linhagem', icon: GitFork },
+  { moduleKey: 'hospitais', href: '/hospitais', label: 'Unidades', icon: Building2 },
+  { moduleKey: 'similaridade', href: '/similaridade', label: 'Auditoria Similaridade', icon: Activity },
+  { moduleKey: 'dependencias-bi', href: '/dependencias-bi', label: 'Dependências BI', icon: BarChart3 },
 ];
 
 const infraMenuItems = [
@@ -52,9 +58,10 @@ const COMPACT_ROUTES = ['/linhagem', '/migracao'];
 
 export default function Sidebar({ mobileOpen = false, onCloseMobile }: SidebarProps) {
   const pathname = usePathname();
-  const { sidebarOpen, setSidebarOpen, docVersion, setDocVersion, theme, toggleTheme } = useUI();
+  const { sidebarOpen, setSidebarOpen, docVersion, setDocVersion, theme, toggleTheme, enabledPages } = useUI();
   const lastPathnameRef = useRef<string | null>(null);
   const [userRole, setUserRole] = useState<UserRole | null>(null);
+  const visibleMainMenuItems = mainMenuItems.filter((item) => enabledPages[item.moduleKey] !== false);
 
   useEffect(() => {
     let mounted = true;
@@ -193,7 +200,7 @@ export default function Sidebar({ mobileOpen = false, onCloseMobile }: SidebarPr
             Menu
           </div>
           <nav className="space-y-0.5">
-            {mainMenuItems.map((item) => {
+            {visibleMainMenuItems.map((item) => {
               const isActive =
                 pathname === item.href ||
                 (item.href !== '/dashboard' && pathname.startsWith(item.href));
@@ -310,7 +317,7 @@ export default function Sidebar({ mobileOpen = false, onCloseMobile }: SidebarPr
           <PanelLeftOpen size={17} strokeWidth={1.8} />
         </button>
 
-        {mainMenuItems.map((item) => {
+        {visibleMainMenuItems.map((item) => {
           const isActive =
             pathname === item.href ||
             (item.href !== '/dashboard' && pathname.startsWith(item.href));

@@ -41,7 +41,7 @@ const ROUTE_LABELS: Record<string, string> = {
 export function Topbar({ onOpenMobileMenu, onOpenSearch }: TopbarProps) {
   const pathname = usePathname();
   const router = useRouter();
-  const { sidebarOpen, docVersion, setDocVersion, clearCache, setActiveConnInfo } = useUI();
+  const { sidebarOpen, docVersion, setDocVersion, clearCache, setActiveConnInfo, enabledPages } = useUI();
   const [oracleStatus, setOracleStatus] = useState<OracleStatus>('unknown');
   const [sessionConnName, setSessionConnName] = useState<string>('');
   const [sessionUser, setSessionUser] = useState<{
@@ -202,14 +202,16 @@ export function Topbar({ onOpenMobileMenu, onOpenSearch }: TopbarProps) {
         </button>
 
         {/* CTA Neon Lime de acesso rápido ao Catálogo */}
-        <Link
-          href="/documentos"
-          title="Abrir Catálogo de Documentos"
-          className="inline-flex items-center gap-1.5 h-10 px-4 rounded-full sylva-lime-btn text-[12.5px] font-bold tracking-tight shrink-0"
-        >
-          <FileText size={15} strokeWidth={2.3} />
-          <span className="hidden sm:inline">Catálogo</span>
-        </Link>
+        {enabledPages.documentos !== false && (
+          <Link
+            href="/documentos"
+            title="Abrir Catálogo de Documentos"
+            className="inline-flex items-center gap-1.5 h-10 px-4 rounded-full sylva-lime-btn text-[12.5px] font-bold tracking-tight shrink-0"
+          >
+            <FileText size={15} strokeWidth={2.3} />
+            <span className="hidden sm:inline">Catálogo</span>
+          </Link>
+        )}
 
         {/* Usuário Logado & Perfil */}
         {sessionUser && (

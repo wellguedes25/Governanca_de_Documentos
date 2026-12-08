@@ -43,12 +43,13 @@ Este documento descreve todas as funcionalidades operacionais e estratégicas do
   - Matriz completa de todos os documentos publicados no Editor 2.0 ou 3.0 com busca instantânea, ordenação e visualização em **Tabela** ou **Grid de Cards**.
   - **Matriz Pivot Multi-Empresa**: mostra exatamente em quais hospitais da rede cada documento teve uso e a data do último preenchimento.
   - **Modal Unificado 360° de Detalhes** ao selecionar qualquer documento:
-    - Histórico de versões (`PUBLISHED`, `EDITABLE`/`TEST`, `HISTORY`), cabeçalho/rodapé vinculados, contagem de campos e regras, com atalho direto para comparação de versões V3.
+    - Histórico de versões (`PUBLISHED`, `EDITABLE`/`TEST`, `HISTORY`), cabeçalho/rodapé vinculados, contagem de campos e regras, com atalho direto para comparação de versões no Editor 2.0 (V2) e Editor 3.0 (V3).
+    - **Card de Objeto de Banco Vinculado (`PAGU_OBJETO`)**: consulta `DBAMV.PW_DOCUMENTO_OBJETO` + `DBAMV.PAGU_OBJETO` por `CD_DOCUMENTO` e `NR_VERSAO` (`2` = Editor 2.0 / `3` = Editor 3.0), exibindo código (`CD_OBJETO`), nome, tipo e motor, com inclusão na exportação do dossiê Excel.
     - **Perfis Ambulatoriais** vinculados (onde o documento aparece no PEP).
     - **Ações SQL / Vínculos** entre documentos.
     - **Regras de Negócio & Alertas Clínicos** (condições, operadores e campos afetados).
-  - **Página Dedicada de Inspeção de Campos** (`/documentos/[id]/campos`): detalha todos os identificadores técnicos (`DS_IDENTIFICADOR`), metadados e tipos de visualização dos campos, além de exportação para CSV.
-  - **Comparador de Mudanças entre Versões V3** (`/documentos/[id]/versoes?base=X&target=Y`): compara duas versões do Editor 3.0 lado a lado com pareamento semântico por identificador/layout e diff linha a linha (`diffLines`) para **Campos** (adicionados, removidos, tipo, status, descrição e metadado), **Regras** (condição, tipo, ordem, alerta, campos afetados, script) e **Consultas SQL** (propriedade `4` e documentos referenciados), com URLs compartilháveis.
+  - **Página Dedicada de Inspeção de Campos** (`/documentos/[id]/campos`): detalha todos os identificadores técnicos (`DS_IDENTIFICADOR`), metadados e tipos de visualização dos campos em todas as versões (excluindo cabeçalho/rodapé em ambos os motores), além de exportação para CSV.
+  - **Comparador de Mudanças entre Versões V2 & V3** (`/documentos/[id]/versoes?base=X&target=Y&engine=V2|V3`): compara duas versões do Editor 2.0 ou Editor 3.0 lado a lado com pareamento semântico por identificador/layout e diff linha a linha (`diffLines`) para **Campos** (adicionados, removidos, tipo, status, descrição e metadado), **Regras** (condição, tipo, ordem, alerta, campos afetados, script) e **Consultas SQL** (propriedade `4` e documentos referenciados), com URLs compartilháveis.
 - **Importância para a Governança**: É o inventário oficial do prontuário da instituição. Elimina duplicidade de formulários (ex.: três fichas diferentes de anamnese para a mesma especialidade) e acelera o diagnóstico de suporte e engenharia clínica.
 
 ---
@@ -79,7 +80,7 @@ Este documento descreve todas as funcionalidades operacionais e estratégicas do
   - Oferece duas visões complementares:
     1. **Fluxo em Colunas**: agrupa documentos por camadas (*Origens Primárias*, *Camadas Intermediárias*, *Destinos Finais*) e permite filtrar cadeias isoladas sem poluição visual.
     2. **Mapa em Rede (Cytoscape + ELK)**: visualização interativa de topologia de dependências.
-  - Destaca **Vínculos Quebrados** (quando um script referencia um `CD_DOCUMENTO` inexistente ou inativo) e permite clicar em qualquer aresta para ler o script SQL exato que cria o vínculo.
+  - Destaca **Vínculos Quebrados** (quando um script referencia um `CD_DOCUMENTO` inexistente ou inativo), identifica **Vínculos Híbridos bidirecionais** (`V2 ➔ V3` e `V3 ➔ V2`) e permite clicar em qualquer aresta para ler o script SQL exato que cria o vínculo.
 - **Importância para a Governança**: Previne incidentes graves em produção. Antes de inativar ou alterar o identificador de um documento clínico, a equipe enxerga exatamente quais outros formulários dependem dele para puxar dados (ex.: anamnese alimentando ficha de UTI ou prescrição).
 
 ---
@@ -123,7 +124,7 @@ Restrita a usuários **`ADMIN`**, consolida em 6 abas toda a administração do 
 2. **Editor 3.0 (HTML5)**: catálogo modular das consultas Oracle V3 com edição em modal, inserção de macros por clique, restauração para o padrão e **Otimizador SQL com IA** (via Ollama).
 3. **Editor 2.0 (Flex)**: catálogo completo equivalente das consultas DBAMV legadas.
 4. **Instituições (MV)**: consulta dinâmica em `DBAMV.MULTI_EMPRESAS` para ativar hospitais e definir siglas exibidas nas colunas.
-5. **Parâmetros & Report Web**: URL base de visualização de laudos PDF do MV, janela em dias (`auditDays`), documento foco e **Schema / Owner de Auditoria** (`DBAMV` ou schema customizado do hospital) com gerador integrado de Script DDL.
+5. **Configurações Gerais (`/configuracoes?tab=parametros`)**: controle de visibilidade das páginas/módulos operacionais (permitindo habilitar/desabilitar módulos como Migração e Auditoria de Similaridade), URL base de visualização de laudos PDF do MV, janela em dias (`auditDays`), documento foco e **Schema / Owner de Auditoria** (`DBAMV` ou schema customizado do hospital) com gerador integrado de Script DDL.
 6. **Usuários & Acesso**: gestão completa de contas (`ADMIN` e `ANALISTA`), senhas e ativação/bloqueio de usuários.
 
 

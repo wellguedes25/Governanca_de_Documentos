@@ -314,7 +314,12 @@ function DocumentCamposContent({ docId }: { docId: string }) {
               Doc #{docId}
             </span>
 
-            <span className="px-2.5 py-0.5 rounded-full text-[10.5px] font-bold uppercase tone-success border">
+            <span
+              className={cn(
+                'px-2.5 py-0.5 rounded-full text-[10.5px] font-bold uppercase border',
+                resolvedVersion === 'V2' ? 'tone-warning' : 'tone-success'
+              )}
+            >
               {resolvedVersion === 'V3' ? 'Editor 3.0 (V3)' : 'Editor 2.0 (V2)'}
             </span>
           </div>
@@ -329,15 +334,13 @@ function DocumentCamposContent({ docId }: { docId: string }) {
         </div>
 
         <div className="flex flex-wrap items-center gap-2 shrink-0">
-          {resolvedVersion === 'V3' && (
-            <Link
-              href={`/documentos/${docId}/versoes?engine=V3`}
-              className="h-9 px-3.5 rounded-full sylva-pill text-xs font-semibold text-[var(--foreground-secondary)] hover:text-[var(--foreground)] inline-flex items-center gap-1.5"
-            >
-              <GitCompareArrows size={13} />
-              <span>Comparar Versões</span>
-            </Link>
-          )}
+          <Link
+            href={`/documentos/${docId}/versoes?engine=${resolvedVersion}`}
+            className="h-9 px-3.5 rounded-full sylva-pill text-xs font-semibold text-[var(--foreground-secondary)] hover:text-[var(--foreground)] inline-flex items-center gap-1.5"
+          >
+            <GitCompareArrows size={13} />
+            <span>Comparar Versões</span>
+          </Link>
 
           <button
             type="button"

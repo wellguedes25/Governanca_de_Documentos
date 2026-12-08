@@ -26,7 +26,7 @@ import { formatPeriodLabel, getPeriodCacheKey, getPeriodQueryParams } from '@/li
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { DbConnection, HospitalMapping } from '@/lib/storage';
-import { DocumentDetailsModal } from '@/components/documentos/DocumentDetailsModal';
+import { DocumentDetailsModal, type DocumentObjectItem } from '@/components/documentos/DocumentDetailsModal';
 
 interface DetailItem {
   CD_DOCUMENTO: string;
@@ -98,6 +98,9 @@ export default function HospitaisPage() {
   const [profileData, setProfileData] = useState<any[]>([]);
   const [profileLoading, setProfileLoading] = useState(false);
   const [profileError, setProfileError] = useState<string | null>(null);
+  const [docObjects, setDocObjects] = useState<DocumentObjectItem[]>([]);
+  const [docObjectsLoading, setDocObjectsLoading] = useState(false);
+  const [docObjectsError, setDocObjectsError] = useState<string | null>(null);
 
   // Versão ativa resolvida com fallback
   const resolvedVersion = docVersion || 'V3';
@@ -133,6 +136,7 @@ export default function HospitaisPage() {
     const rulesKey = `rules_v2_${docId}_${resolvedVersion}`;
     const fieldsKey = `fields_v2_${docId}_${resolvedVersion}`;
     const profileKey = `profile_${docId}_${resolvedVersion}`;
+    const objectsKey = `doc_objects_${docId}_${resolvedVersion}`;
 
     if (!force) {
       const cachedMeta = getCached<any[]>(metaKey);
@@ -140,6 +144,7 @@ export default function HospitaisPage() {
       const cachedRules = getCached<any[]>(rulesKey);
       const cachedFields = getCached<any[]>(fieldsKey);
       const cachedProfiles = getCached<any[]>(profileKey);
+      const cachedObjects = getCached<DocumentObjectItem[]>(objectsKey);
       const isValidMetaCache =
         Array.isArray(cachedMeta) &&
         (cachedMeta.length === 0 ||
@@ -148,22 +153,25 @@ export default function HospitaisPage() {
             'VALOR_VERSAO' in cachedMeta[0] &&
             'QUANTIDADE_CAMPOS' in cachedMeta[0]));
 
-      if (isValidMetaCache && cachedActions && cachedRules && cachedFields && cachedProfiles) {
+      if (isValidMetaCache && cachedActions && cachedRules && cachedFields && cachedProfiles && cachedObjects) {
         setMetadata(cachedMeta);
         setMetadataActions(cachedActions);
         setMetadataRules(cachedRules);
         setMetadataFields(cachedFields);
         setProfileData(cachedProfiles);
+        setDocObjects(cachedObjects);
         setMetadataError(null);
         setMetadataActionsError(null);
         setMetadataRulesError(null);
         setMetadataFieldsError(null);
         setProfileError(null);
+        setDocObjectsError(null);
         setMetadataLoading(false);
         setMetadataActionsLoading(false);
         setMetadataRulesLoading(false);
         setMetadataFieldsLoading(false);
         setProfileLoading(false);
+        setDocObjectsLoading(false);
         return;
       }
     }
@@ -173,16 +181,18 @@ export default function HospitaisPage() {
     setMetadataRulesLoading(true);
     setMetadataFieldsLoading(true);
     setProfileLoading(true);
+    setDocObjectsLoading(true);
     setMetadataError(null);
     setMetadataActionsError(null);
     setMetadataRulesError(null);
     setMetadataFieldsError(null);
     setProfileError(null);
+    setDocObjectsError(null);
 
     const cleanId = String(docId).trim();
 
     try {
-      const [resMeta, resActions, resRules, resFields, resProfiles] = await Promise.all([
+      const [resMeta, resActions, resRules, resFields, resProfiles, resObjects] = await Promise.all([
         fetch('/api/oracle/execute', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
@@ -207,6 +217,11 @@ export default function HospitaisPage() {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ query: 'PROFILE', version: resolvedVersion, params: { CD_DOCUMENTO: cleanId }, forceRefresh: force })
+        }).then(r => r.json()),
+        fetch('/api/oracle/execute', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ query: 'DOC_OBJECTS', version: resolvedVersion, params: { CD_DOCUMENTO: cleanId }, forceRefresh: force })
         }).then(r => r.json())
       ]);
 
@@ -244,6 +259,15 @@ export default function HospitaisPage() {
         setProfileData(pRows);
         setCached(profileKey, pRows);
       }
+
+      if (resObjects.error) {
+        setDocObjectsError(resObjects.error);
+        setDocObjects([]);
+      } else {
+        const oRows = (resObjects.rows || []) as DocumentObjectItem[];
+        setDocObjects(oRows);
+        setCached(objectsKey, oRows);
+      }
     } catch (err: any) {
       console.error('Erro ao buscar metadados do documento:', err);
       setMetadataError('Falha de comunicação com o servidor Oracle.');
@@ -253,6 +277,7 @@ export default function HospitaisPage() {
       setMetadataRulesLoading(false);
       setMetadataFieldsLoading(false);
       setProfileLoading(false);
+      setDocObjectsLoading(false);
     }
   };
 
@@ -862,6 +887,9 @@ export default function HospitaisPage() {
         profiles={profileData}
         profilesLoading={profileLoading}
         profilesError={profileError}
+        docObjects={docObjects}
+        docObjectsLoading={docObjectsLoading}
+        docObjectsError={docObjectsError}
         onRefresh={() => sidebarDoc && fetchDocDetails(sidebarDoc, true)}
       />
 

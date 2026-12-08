@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
 import { getData, saveData, DbConnection } from '@/lib/storage';
+import { APP_MODULES, normalizeEnabledPages } from '@/lib/modules';
 import { clearQueryCache } from '@/lib/cache';
 import { resetOraclePool } from '@/lib/oracle';
 import { sanitizeAuditOwner } from '@/lib/similarity';
@@ -225,6 +226,19 @@ export async function POST(request: Request) {
     }
     data.hospitalsMapping = nextMappings;
     clearQueryCache();
+  } else if (body.type === 'SAVE_ENABLED_PAGES') {
+    const rawMap = body.enabledPages && typeof body.enabledPages === 'object' ? body.enabledPages : {};
+    const normalized = normalizeEnabledPages(rawMap);
+    const hasAnyRequestedEnabled = APP_MODULES.some((m) =>
+      typeof rawMap[m.key] === 'boolean' ? rawMap[m.key] : normalized[m.key]
+    );
+    if (!hasAnyRequestedEnabled) {
+      return NextResponse.json(
+        { error: 'Pelo menos uma página operacional deve permanecer habilitada.' },
+        { status: 400 }
+      );
+    }
+    data.enabledPages = normalized;
   }
 
   if (body.enabledQueries) {

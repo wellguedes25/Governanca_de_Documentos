@@ -10,6 +10,7 @@ import {
   DEMO_REPORT_BASE_URL,
 } from './demo-mock';
 import { DEFAULT_SQL_QUERIES } from './default-queries';
+import { DEFAULT_ENABLED_PAGES, normalizeEnabledPages, type EnabledPagesMap } from './modules';
 import { encrypt, isEncryptedValue } from './encryption';
 import { appState, ensureDatabaseReady, getDb, isDatabaseConfigured } from '@/db';
 
@@ -115,6 +116,7 @@ export interface StorageData {
   ambulatoryProfilesQuery: string;
   ambulatoryProfileDetailsQuery: string;
   enabledQueries: Record<string, boolean>;
+  enabledPages?: EnabledPagesMap;
   customCards: CustomCard[];
   cardSettings: Record<string, { title?: string; icon?: string; color?: string }>;
   docMappings: DocMapping[];
@@ -516,6 +518,7 @@ ORDER BY
     unitAdherence: true,
     unitInactivity: true
   },
+  enabledPages: { ...DEFAULT_ENABLED_PAGES },
   cardSettings: {},
   customCards: [],
   docMappings: [],
@@ -614,6 +617,63 @@ function normalizeStoragePayload(data: any): StorageData {
     !savedProfilesList.toLowerCase().includes('empresas_vinculadas') ||
     !savedProfilesList.toLowerCase().includes('tipos_prestador');
 
+  const savedDocRulesV2 = typeof data.docRulesQuery === 'string' ? data.docRulesQuery : '';
+  const isLegacyDocRulesV2 =
+    !savedDocRulesV2 ||
+    (savedDocRulesV2.includes('evd.cd_tipo_versao IN (1, 3)') &&
+      savedDocRulesV2.includes('SELECT MAX(evd2.vl_versao)'));
+
+  const savedDocActionsV2 = typeof data.docActionsQuery === 'string' ? data.docActionsQuery : '';
+  const isLegacyDocActionsV2 =
+    !savedDocActionsV2 ||
+    (savedDocActionsV2.includes('evd.cd_tipo_versao = 3') &&
+      savedDocActionsV2.includes('dbamv.editor_campo_prop_val'));
+
+  const mergedHospitalQueriesV2 = mergeNonEmptyQueries(data.hospitalQueries, INITIAL_DATA.hospitalQueries!);
+  if (
+    mergedHospitalQueriesV2.detailTable.includes("DBAMV.EDITOR_VERSAO_DOCUMENTO WHERE SN_ATIVO = 'S'") &&
+    mergedHospitalQueriesV2.detailTable.includes('WHERE ROWNUM <= 5')
+  ) {
+    mergedHospitalQueriesV2.detailTable = mergedHospitalQueriesV2.detailTable.replace(
+      'WHERE ROWNUM <= 5',
+      'WHERE ROWNUM <= 8'
+    );
+  }
+
+  const normalizeLegacyV2TablePrefix = (sql: string) =>
+    sql.replace(/\b(FROM|JOIN)\s+EDITOR_DOCUMENTO\b/gi, '$1 DBAMV.EDITOR_DOCUMENTO');
+
+  const isLegacyUnfilteredTurnoOrSla = (sql: string) => {
+    const trimmed = sql.trim();
+    if (!trimmed) return false;
+    const upper = trimmed.toUpperCase();
+    return (
+      !upper.includes('EDITOR_DOCUMENTO') &&
+      upper.includes('DBAMV.PW_DOCUMENTO_CLINICO') &&
+      upper.includes('DBAMV.ATENDIME') &&
+      !upper.includes('PW_EDITOR_CLINICO')
+    );
+  };
+
+  const mergedAnalyticQueriesV2 = mergeNonEmptyQueries(data.analyticQueries, INITIAL_DATA.analyticQueries);
+  (['top10', 'idle', 'volume3m', 'unitAdherence', 'unitInactivity'] as const).forEach((key) => {
+    mergedAnalyticQueriesV2[key] = normalizeLegacyV2TablePrefix(mergedAnalyticQueriesV2[key]);
+  });
+  if (isLegacyUnfilteredTurnoOrSla(mergedAnalyticQueriesV2.volumeTurno)) {
+    mergedAnalyticQueriesV2.volumeTurno = INITIAL_DATA.analyticQueries.volumeTurno;
+  }
+  if (isLegacyUnfilteredTurnoOrSla(mergedAnalyticQueriesV2.slaAssinatura)) {
+    mergedAnalyticQueriesV2.slaAssinatura = INITIAL_DATA.analyticQueries.slaAssinatura;
+  }
+
+  const mergedAnalyticQueriesV3 = mergeNonEmptyQueries(data.analyticQueriesV3, INITIAL_DATA.analyticQueriesV3!);
+  if (isLegacyUnfilteredTurnoOrSla(mergedAnalyticQueriesV3.volumeTurno)) {
+    mergedAnalyticQueriesV3.volumeTurno = INITIAL_DATA.analyticQueriesV3!.volumeTurno;
+  }
+  if (isLegacyUnfilteredTurnoOrSla(mergedAnalyticQueriesV3.slaAssinatura)) {
+    mergedAnalyticQueriesV3.slaAssinatura = INITIAL_DATA.analyticQueriesV3!.slaAssinatura;
+  }
+
   return withDemoInjected({
     ...INITIAL_DATA,
     ...data,
@@ -622,14 +682,15 @@ function normalizeStoragePayload(data: any): StorageData {
     profileQueryV3: data.profileQueryV3 || INITIAL_DATA.profileQueryV3,
     docMetadataQuery: isLegacyV2Meta ? INITIAL_DATA.docMetadataQuery : savedV2Meta,
     docMetadataQueryV3: isLegacyV3Meta ? INITIAL_DATA.docMetadataQueryV3 : savedV3Meta,
+    docActionsQuery: isLegacyDocActionsV2 ? INITIAL_DATA.docActionsQuery : savedDocActionsV2,
     docActionsQueryV3: data.docActionsQueryV3 || INITIAL_DATA.docActionsQueryV3,
-    docRulesQuery: data.docRulesQuery || INITIAL_DATA.docRulesQuery,
+    docRulesQuery: isLegacyDocRulesV2 ? INITIAL_DATA.docRulesQuery : savedDocRulesV2,
     docRulesQueryV3: data.docRulesQueryV3 || INITIAL_DATA.docRulesQueryV3,
     kpiQueries: mergeNonEmptyQueries(data.kpiQueries, INITIAL_DATA.kpiQueries),
     kpiQueriesV3: mergeNonEmptyQueries(data.kpiQueriesV3, INITIAL_DATA.kpiQueriesV3!),
-    analyticQueries: mergeNonEmptyQueries(data.analyticQueries, INITIAL_DATA.analyticQueries),
-    analyticQueriesV3: mergeNonEmptyQueries(data.analyticQueriesV3, INITIAL_DATA.analyticQueriesV3!),
-    hospitalQueries: mergeNonEmptyQueries(data.hospitalQueries, INITIAL_DATA.hospitalQueries!),
+    analyticQueries: mergedAnalyticQueriesV2,
+    analyticQueriesV3: mergedAnalyticQueriesV3,
+    hospitalQueries: mergedHospitalQueriesV2,
     hospitalQueriesV3: mergeNonEmptyQueries(data.hospitalQueriesV3, INITIAL_DATA.hospitalQueriesV3!),
     ambulatoryProfilesQuery: isLegacyProfilesList ? INITIAL_DATA.ambulatoryProfilesQuery : savedProfilesList,
     ambulatoryProfileDetailsQuery: isLegacyProfileDetails ? INITIAL_DATA.ambulatoryProfileDetailsQuery : savedProfileDetails,
@@ -637,6 +698,7 @@ function normalizeStoragePayload(data: any): StorageData {
       ...INITIAL_DATA.enabledQueries,
       ...(data.enabledQueries || {})
     },
+    enabledPages: normalizeEnabledPages(data.enabledPages),
     cardSettings: data.cardSettings || {},
     customCards: data.customCards || [],
     docMappings: (data.docMappings || INITIAL_DATA.docMappings)

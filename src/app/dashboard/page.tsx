@@ -80,7 +80,7 @@ function formatCompactNumber(val: number): string {
 }
 
 export default function Dashboard() {
-  const { docVersion, periodFilter, setPeriodFilter } = useUI();
+  const { docVersion, periodFilter, setPeriodFilter, enabledPages } = useUI();
   const router = useRouter();
   const resolvedVersion = docVersion || 'V3';
   const periodLabel = useMemo(() => formatPeriodLabel(periodFilter), [periodFilter]);
@@ -280,14 +280,16 @@ export default function Dashboard() {
         <div className="flex items-center gap-2.5 flex-wrap shrink-0">
           <PeriodSelector value={periodFilter} onChange={setPeriodFilter} disabled={loading} />
 
-          <button
-            type="button"
-            onClick={() => router.push('/hospitais')}
-            className="inline-flex items-center gap-2 h-10 px-4 rounded-full sylva-pill text-[12.5px] font-semibold text-[var(--foreground)] cursor-pointer"
-          >
-            <Building2 size={15} className="text-[var(--foreground-secondary)]" />
-            <span>Unidades</span>
-          </button>
+          {enabledPages.hospitais !== false && (
+            <button
+              type="button"
+              onClick={() => router.push('/hospitais')}
+              className="inline-flex items-center gap-2 h-10 px-4 rounded-full sylva-pill text-[12.5px] font-semibold text-[var(--foreground)] cursor-pointer"
+            >
+              <Building2 size={15} className="text-[var(--foreground-secondary)]" />
+              <span>Unidades</span>
+            </button>
+          )}
 
           <button
             type="button"
@@ -590,14 +592,16 @@ export default function Dashboard() {
                   Participação de cada hospital na produção
                 </p>
               </div>
-              <button
-                type="button"
-                onClick={() => router.push('/hospitais')}
-                className="inline-flex items-center gap-1 text-[12px] font-medium text-[var(--foreground-secondary)] hover:text-[var(--foreground)] cursor-pointer shrink-0"
-              >
-                <span>Hospitais</span>
-                <ChevronRight size={14} />
-              </button>
+              {enabledPages.hospitais !== false && (
+                <button
+                  type="button"
+                  onClick={() => router.push('/hospitais')}
+                  className="inline-flex items-center gap-1 text-[12px] font-medium text-[var(--foreground-secondary)] hover:text-[var(--foreground)] cursor-pointer shrink-0"
+                >
+                  <span>Hospitais</span>
+                  <ChevronRight size={14} />
+                </button>
+              )}
             </div>
 
             <div className="space-y-4">
@@ -626,8 +630,14 @@ export default function Dashboard() {
                   return (
                     <div
                       key={unit.CD_MULTI_EMPRESA}
-                      onClick={() => router.push(`/hospitais?id=${unit.CD_MULTI_EMPRESA}`)}
-                      className="grid grid-cols-12 items-center gap-3 group cursor-pointer"
+                      onClick={() =>
+                        enabledPages.hospitais !== false &&
+                        router.push(`/hospitais?id=${unit.CD_MULTI_EMPRESA}`)
+                      }
+                      className={cn(
+                        'grid grid-cols-12 items-center gap-3 group',
+                        enabledPages.hospitais !== false && 'cursor-pointer'
+                      )}
                     >
                       <div className="col-span-4 min-w-0">
                         <div className="text-[12.5px] font-semibold text-[var(--foreground)] group-hover:text-[var(--lime)] transition-colors truncate">
@@ -668,8 +678,11 @@ export default function Dashboard() {
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-5 opacity-95">
         {/* Card 1 (Olive Glass): Destaque / Próxima Ação de Governança */}
         <div
-          onClick={() => router.push('/documentos')}
-          className="sylva-card-olive rounded-[24px] p-6 flex flex-col justify-between min-h-[190px] cursor-pointer group hover:-translate-y-0.5 transition-transform"
+          onClick={() => enabledPages.documentos !== false && router.push('/documentos')}
+          className={cn(
+            'sylva-card-olive rounded-[24px] p-6 flex flex-col justify-between min-h-[190px] group transition-transform',
+            enabledPages.documentos !== false && 'cursor-pointer hover:-translate-y-0.5'
+          )}
         >
           <div className="space-y-2">
             <div className="flex items-center gap-1.5 text-[10.5px] font-bold uppercase tracking-[0.12em] text-[var(--lime)]">

@@ -34,6 +34,7 @@ export interface LineageEdgeDetails {
   totalFields: number;
   fieldsMap: LineageFieldItem[];
   isHybridV2?: boolean;
+  isHybridV3?: boolean;
   isBroken?: boolean;
 }
 
@@ -89,7 +90,9 @@ export function LineageDetailsDrawer({
                   ? 'tone-danger'
                   : edgeDetails?.isHybridV2 || nodeDetails?.isLegacyV2
                     ? 'tone-warning'
-                    : 'tone-success'
+                    : edgeDetails?.isHybridV3
+                      ? 'tone-info'
+                      : 'tone-success'
               )}
             >
               {edgeDetails
@@ -97,7 +100,9 @@ export function LineageDetailsDrawer({
                   ? 'Vínculo Quebrado (Auditoria)'
                   : edgeDetails.isHybridV2
                     ? 'Vínculo Híbrido V2 ➔ V3'
-                    : 'Vínculo de Linhagem'
+                    : edgeDetails.isHybridV3
+                      ? 'Vínculo Híbrido V3 ➔ V2'
+                      : 'Vínculo de Linhagem'
                 : nodeDetails?.isBroken
                   ? 'Documento Inexistente'
                   : 'Metadados Clínicos'}
@@ -199,7 +204,9 @@ function LineageDrawerBody({
                       ? 'text-rose-400'
                       : edgeDetails.isHybridV2
                         ? 'text-amber-400'
-                        : 'text-[#CCF352]'
+                        : edgeDetails.isHybridV3
+                          ? 'text-sky-400'
+                          : 'text-[#CCF352]'
                   )}
                 >
                   DOC {edgeDetails.sourceDocId}
@@ -563,10 +570,16 @@ function LineageDrawerBody({
                       <span
                         className={cn(
                           'font-mono text-[10px] font-bold block',
-                          e.isBroken ? 'text-rose-400' : e.isHybridV2 ? 'text-amber-400' : 'text-[var(--text-muted)]'
+                          e.isBroken
+                            ? 'text-rose-400'
+                            : e.isHybridV2
+                              ? 'text-amber-400'
+                              : e.isHybridV3
+                                ? 'text-sky-400'
+                                : 'text-[var(--text-muted)]'
                         )}
                       >
-                        DOC {e.sourceDocId} {e.isBroken ? '• QUEBRADO' : e.isHybridV2 ? '• V2' : ''}
+                        DOC {e.sourceDocId} {e.isBroken ? '• QUEBRADO' : e.isHybridV2 ? '• V2' : e.isHybridV3 ? '• V3' : ''}
                       </span>
                       <p className="font-bold text-[var(--text-primary)] text-xs truncate" title={e.sourceDocTitle}>
                         {e.sourceDocTitle || `Documento ${e.sourceDocId}`}

@@ -99,7 +99,7 @@ export interface VersionCompareResponse {
   docId: string;
   docName: string;
   docIdentifier: string;
-  engine: 'V3';
+  engine: 'V2' | 'V3';
   versions: VersionSummary[];
   baseVersion: VersionSummary | null;
   targetVersion: VersionSummary | null;

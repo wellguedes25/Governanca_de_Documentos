@@ -165,7 +165,7 @@ Todas as consultas padrão residem em [`src/lib/default-queries.ts`](../src/lib/
 - `DBAMV.PERFIL_AMBULATORIAL`, `DBAMV.PERFIL_AMBULATORIAL_EMPRESA`, `DBAMV.PERFIL_AMBULATORIAL_TIP_PREST`
 - `DBAMV.PW_PERFIL_MODULO`, `DBAMV.PW_PERFIL_MODULO_PARAMETRO`
 - `DBAMV.PW_TIPO_DOCUMENTO_CONSULTA`, `DBAMV.PW_TIPO_DOCUMENTO_MODULO`, `DBAMV.PW_TIPO_DOCUMENTO_MODULO_PARAM`
-- `DBAMV.PAGU_OBJETO`, `DBAMV.ESPECIALID`, `DBAMV.TIP_PRESTA`, `DBAMV.SETOR`
+- `DBAMV.PAGU_OBJETO`, `DBAMV.PW_DOCUMENTO_OBJETO`, `DBAMV.ESPECIALID`, `DBAMV.TIP_PRESTA`, `DBAMV.SETOR`
 - `DBAMV.PW_TIPO_DOCUMENTO`, `DBAMV.LEITO`, `DBAMV.UNID_INT`, `DBAMV.EDITOR_REGISTRO_CAMPO` *(leitura clínica opcional do módulo de Similaridade no Editor 2.0 V2; todos os resultados calculados são gravados exclusivamente no PostgreSQL próprio em `similarity_audit_results`)*
 
 ### Schema `EDITOR` (Editor 3.0 HTML5)
@@ -195,16 +195,16 @@ Todas as consultas padrão residem em [`src/lib/default-queries.ts`](../src/lib/
 | `/api/health` | `GET` | Liveness/healthcheck público para container/orquestrador (sem exposição de dados sensíveis) |
 | `/api/auth/connect`, `/session`, `/disconnect` | `GET`, `POST` | Login local/LDAP + 2FA TOTP com rate limiting, controle de Sandbox (`ENABLE_DEMO_MODE`), inspeção de sessão e logout |
 | `/api/auth/oidc/login`, `/callback` | `GET` | Fluxo SSO OIDC (PKCE S256 + validação JWKS) para Microsoft Entra ID / Keycloak / Okta |
-| `/api/connections` | `GET`, `POST` | Gestão de instâncias Oracle, queries V2/V3, hospitais, URL Report Web e parâmetros |
+| `/api/connections` | `GET`, `POST` | Gestão de instâncias Oracle, queries V2/V3, hospitais, visibilidade de páginas (`SAVE_ENABLED_PAGES` / `enabledPages`), URL Report Web e parâmetros |
 | `/api/users` | `GET`, `POST`, `PUT`, `DELETE` | CRUD de usuários locais com 4 perfis RBAC (exclusivo `ADMIN`) |
 | `/api/users/2fa` | `POST` | Configuração/ativação/desativação de 2FA TOTP para contas locais |
-| `/api/oracle/execute` | `POST` | Execução Read-Only para Catálogo, Perfis, Metadados, Regras, Campos (`DOC_FIELDS`), Ações, Busca de Similaridade (`SIMILARIDADE`), Comparação Lado a Lado (`SIMILARITY_COMPARE`) e Teste de Conexão |
+| `/api/oracle/execute` | `POST` | Execução Read-Only para Catálogo, Perfis, Metadados, Objetos Vinculados (`DOC_OBJECTS`), Regras, Campos (`DOC_FIELDS`), Ações, Busca de Similaridade (`SIMILARIDADE`), Comparação Lado a Lado (`SIMILARITY_COMPARE`) e Teste de Conexão |
 | `/api/oracle/health` | `GET` | Healthcheck da conexão Oracle ativa e do pool |
-| `/api/oracle/lineage` | `GET` | Extração e resolução de grafo completo de dependências SQL (Ações + Regras) |
+| `/api/oracle/lineage` | `GET` | Extração e resolução de grafo completo de dependências SQL (Ações + Regras) com ponte híbrida bidirecional V2 ↔ V3 |
 | `/api/dashboard/stats`, `/analytics`, `/quality`, `/custom` | `GET`, `POST` | KPIs executivos, Curva ABC, ociosidade, turnos, SLA e cards personalizados |
 | `/api/hospitals/stats`, `/quality` | `GET` | Métricas detalhadas, top 5 e SLA segmentados por `CD_MULTI_EMPRESA` |
 | `/api/empresas` | `GET` | Listagem de `DBAMV.MULTI_EMPRESAS` no banco ativo |
-| `/api/documentos/compare` | `GET`, `POST` | Comparação estrutural e SQL entre versões de documentos (Editor 3.0 V3: Campos, Regras e Consultas SQL via `src/lib/version-diff.ts` e compatibilidade legada com grafo V2) |
+| `/api/documentos/compare` | `GET`, `POST` | Comparação estrutural e SQL entre versões de documentos (Editor 2.0 V2 e Editor 3.0 V3: Campos, Regras e Consultas SQL via `src/lib/version-diff.ts` e compatibilidade legada com grafo) |
 | `/api/migracao` | `GET`, `POST`, `PUT`, `DELETE` | Kanban e rastreamento de migração Editor 2.0 → 3.0 |
 | `/api/dependencias-bi` | `GET`, `POST`, `PUT`, `DELETE` | Inventário de impacto de documentos em painéis BI (Power BI, Metabase, Oracle Views, etc.) |
 | `/api/ai/ollama` | `POST` | Integração opcional com Ollama local para sugestão e otimização de SQL Oracle |

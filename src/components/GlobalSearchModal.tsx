@@ -4,6 +4,8 @@ import React, { useState, useMemo, useEffect } from 'react';
 import { useRouter } from 'next/navigation';
 import toast from 'react-hot-toast';
 import { canAccessAdmin, normalizeUserRole, type UserRole } from '@/lib/rbac';
+import { useUI } from '@/context/UIContext';
+import type { AppModuleKey } from '@/lib/modules';
 import {
   Search,
   X,
@@ -35,11 +37,13 @@ interface SearchAction {
   category: 'Ação Direta' | 'Módulo';
   icon: React.ComponentType<{ size?: number; className?: string }>;
   requiresAdmin?: boolean;
+  moduleKey?: AppModuleKey;
 }
 
 const MODULE_ITEMS: SearchAction[] = [
   {
     id: 'mod-dashboard',
+    moduleKey: 'dashboard',
     label: 'Visão Geral de Governança',
     description: 'Cockpit executivo, KPIs clínicos, Curva ABC e aderência',
     href: '/dashboard',
@@ -48,6 +52,7 @@ const MODULE_ITEMS: SearchAction[] = [
   },
   {
     id: 'mod-documentos',
+    moduleKey: 'documentos',
     label: 'Catálogo de Documentos',
     description: 'Matriz completa de modelos clínicos, campos e perfis',
     href: '/documentos',
@@ -56,6 +61,7 @@ const MODULE_ITEMS: SearchAction[] = [
   },
   {
     id: 'mod-perfis-clinicos',
+    moduleKey: 'perfis-clinicos',
     label: 'Perfis Clínicos',
     description: 'Perfis assistenciais do ambiente, módulos e parâmetros',
     href: '/perfis-clinicos',
@@ -64,6 +70,7 @@ const MODULE_ITEMS: SearchAction[] = [
   },
   {
     id: 'mod-migracao',
+    moduleKey: 'migracao',
     label: 'Governança de Migração',
     description: 'Esteira Kanban V2 Flex ➔ V3 HTML5, backlog e prazos',
     href: '/migracao',
@@ -72,6 +79,7 @@ const MODULE_ITEMS: SearchAction[] = [
   },
   {
     id: 'mod-linhagem',
+    moduleKey: 'linhagem',
     label: 'Linhagem Global',
     description: 'Grafo interativo de dependências SQL, V2/V3 e auditoria',
     href: '/linhagem',
@@ -80,6 +88,7 @@ const MODULE_ITEMS: SearchAction[] = [
   },
   {
     id: 'mod-hospitais',
+    moduleKey: 'hospitais',
     label: 'Hospitais & Unidades',
     description: 'Produção clínica e cumprimento de SLA por unidade',
     href: '/hospitais',
@@ -88,6 +97,7 @@ const MODULE_ITEMS: SearchAction[] = [
   },
   {
     id: 'mod-similaridade',
+    moduleKey: 'similaridade',
     label: 'Auditoria NLP (Similaridade)',
     description: 'Detecção de cópia e cola e redundância em prontuários',
     href: '/similaridade',
@@ -130,6 +140,7 @@ export function GlobalSearchModal({ open, onClose }: GlobalSearchModalProps) {
 
 function GlobalSearchModalBody({ onClose }: { onClose: () => void }) {
   const router = useRouter();
+  const { enabledPages } = useUI();
   const [query, setQuery] = useState('');
   const [userRole, setUserRole] = useState<UserRole>('ANALISTA');
 
@@ -155,24 +166,28 @@ function GlobalSearchModalBody({ onClose }: { onClose: () => void }) {
 
     if (trimmed) {
       const encoded = encodeURIComponent(trimmed);
-      directActions.push({
-        id: 'act-docs',
-        label: `Buscar "${trimmed}" no Catálogo de Documentos`,
-        description: 'Filtrar por código MV, nome clínico ou identificador',
-        href: `/documentos?search=${encoded}`,
-        category: 'Ação Direta',
-        icon: FileText,
-      });
-      directActions.push({
-        id: 'act-migracao',
-        label: `Buscar "${trimmed}" na Governança de Migração`,
-        description: 'Filtrar demandas Kanban, código Flex ou chamado LECOM',
-        href: `/migracao?search=${encoded}`,
-        category: 'Ação Direta',
-        icon: ArrowLeftRight,
-      });
+      if (enabledPages.documentos !== false) {
+        directActions.push({
+          id: 'act-docs',
+          label: `Buscar "${trimmed}" no Catálogo de Documentos`,
+          description: 'Filtrar por código MV, nome clínico ou identificador',
+          href: `/documentos?search=${encoded}`,
+          category: 'Ação Direta',
+          icon: FileText,
+        });
+      }
+      if (enabledPages.migracao !== false) {
+        directActions.push({
+          id: 'act-migracao',
+          label: `Buscar "${trimmed}" na Governança de Migração`,
+          description: 'Filtrar demandas Kanban, código Flex ou chamado LECOM',
+          href: `/migracao?search=${encoded}`,
+          category: 'Ação Direta',
+          icon: ArrowLeftRight,
+        });
+      }
 
-      if (/^\d+$/.test(trimmed)) {
+      if (/^\d+$/.test(trimmed) && enabledPages.linhagem !== false) {
         directActions.push({
           id: 'act-linhagem',
           label: `Focar Doc ${trimmed} no Grafo de Linhagem`,
@@ -184,7 +199,9 @@ function GlobalSearchModalBody({ onClose }: { onClose: () => void }) {
       }
     }
 
-    const permittedModules = MODULE_ITEMS.filter((item) => !item.requiresAdmin || isAdmin);
+    const permittedModules = MODULE_ITEMS.filter(
+      (item) => (!item.requiresAdmin || isAdmin) && (!item.moduleKey || enabledPages[item.moduleKey] !== false)
+    );
     const lower = trimmed.toLowerCase();
     const filteredModules = !lower
       ? permittedModules
@@ -195,7 +212,7 @@ function GlobalSearchModalBody({ onClose }: { onClose: () => void }) {
         );
 
     return [...directActions, ...filteredModules];
-  }, [trimmed, isAdmin]);
+  }, [trimmed, isAdmin, enabledPages]);
 
   const handleNavigate = (item: SearchAction) => {
     if (item.requiresAdmin && !isAdmin) {

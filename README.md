@@ -32,15 +32,15 @@ Após subir, acesse **`http://localhost:3000`**, autentique-se com `admin` (usan
 ## Principais Módulos
 
 - **Visão Geral (`/dashboard`)**: KPIs assistenciais, Produção 24h, Taxa de Assinatura, Curva ABC (Top 10), Adesão por Unidade, Dinâmica de Turnos (Dia/Noite) e Saneamento de Templates Ociosos, com filtro global (`30d | 60d | 90d | 180d | 365d` ou intervalo personalizado até 365 dias).
-- **Catálogo de Documentos & Inspector 360° (`/documentos`, `/documentos/[id]/campos` e `/documentos/[id]/versoes`)**: Matriz multi-empresa de uso, histórico de versões, comparador de mudanças entre versões no Editor 3.0 (Campos, Regras e Consultas SQL), metadados técnicos, ações SQL, regras clínicas e inspeção completa de campos.
+- **Catálogo de Documentos & Inspector 360° (`/documentos`, `/documentos/[id]/campos` e `/documentos/[id]/versoes`)**: Matriz multi-empresa de uso, histórico de versões, comparador de mudanças entre versões no Editor 2.0 (V2) e Editor 3.0 (V3) (Campos, Regras e Consultas SQL), objetos de banco vinculados (`PW_DOCUMENTO_OBJETO` / `PAGU_OBJETO`), metadados técnicos, ações SQL, regras clínicas e inspeção completa de campos.
 - **Perfis Clínicos (`/perfis-clinicos`)**: Mapeamento de perfis ambulatoriais (`SIS`), especialidades, setores e árvore hierárquica de módulos/parâmetros do PEP.
 - **Migração Flex → HTML5 (`/migracao`)**: Quadro Kanban, backlog priorizado por uso real e comparador estrutural V2 × V3.
-- **Grafo de Linhagem & Dependências (`/linhagem`)**: Visão híbrida (**Fluxo em Colunas** + **Mapa em Rede React Flow/ELK**) rastreando dependências SQL, autoalimentação (cópias) e alertas de vínculos quebrados antes de alterações em produção.
+- **Grafo de Linhagem & Dependências (`/linhagem`)**: Visão híbrida (**Fluxo em Colunas** + **Mapa em Rede React Flow/ELK**) rastreando dependências SQL, vínculos híbridos bidirecionais (V2 ↔ V3), autoalimentação (cópias) e alertas de vínculos quebrados antes de alterações em produção.
 - **Unidades Hospitalares (`/hospitais`)**: Indicadores, SLA de assinatura e detalhamento por `CD_MULTI_EMPRESA`.
 - **Auditoria de Similaridade (`/similaridade`)**: Motor nativo Node.js (Gestalt / Ratcliff-Obershelp) com telemetria em tempo real, mapeamentos Oracle por motor (`V3`/`V2`), persistência dos scores no PostgreSQL próprio da aplicação (zero gravação no Oracle MV) e comparação lado a lado (*diff*) sob **Privacy-by-Default** com revelação explícita auditada.
 - **Trilha de Auditoria LGPD (`/auditoria-lgpd`)**: Registro imutável (acessível a `ADMIN` e `AUDITOR_LGPD`) de acessos a textos clínicos, logins/falhas, execuções SQL, mutações de usuários/configurações e exportações Excel para prestação de contas ao DPO.
 - **Dependências BI & Indicadores (`/dependencias-bi`)**: Inventário de impacto em Power BI, relatórios e views corporativas com exportação/importação Excel.
-- **Central de Configurações (`/configuracoes`)**: Hub unificado (exclusivo `ADMIN`) para **Conexões Oracle**, **Motores SQL (Editor 3.0 & 2.0 com IA)**, **Instituições (MV)**, **Parâmetros & Report Web** e **Usuários & Acesso (RBAC)**.
+- **Central de Configurações (`/configuracoes`)**: Hub unificado (exclusivo `ADMIN`) para **Conexões Oracle**, **Motores SQL (Editor 3.0 & 2.0 com IA)**, **Instituições (MV)**, **Configurações Gerais** (visibilidade de páginas/módulos do portal, URL Report Web e parâmetros de auditoria) e **Usuários & Acesso (RBAC)**.
 
 ---
 

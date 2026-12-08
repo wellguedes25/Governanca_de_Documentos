@@ -9,7 +9,7 @@ export async function generateMetadata({
 
   return {
     title: `Histórico de Mudanças • Doc #${id} | Goverdoc Pro`,
-    description: `Comparação detalhada de campos, regras clínicas e consultas SQL entre versões do documento #${id} no Editor 3.0 (V3).`,
+    description: `Comparação detalhada de campos, regras clínicas e consultas SQL entre versões do documento #${id} no Editor 2.0 (V2) e Editor 3.0 (V3).`,
     robots: {
       index: false,
       follow: false,

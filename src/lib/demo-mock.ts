@@ -1449,6 +1449,31 @@ export function executeDemoQuery(
     ];
   }
 
+  // 8b. Document Database Objects (PW_DOCUMENTO_OBJETO + PAGU_OBJETO)
+  if (upperSql.includes('PW_DOCUMENTO_OBJETO')) {
+    const cdDoc = Number(getBindValue(binds, 'CD_DOCUMENTO')) || 9002;
+    const isV2 = upperSql.includes("= '2'") || upperSql.includes('IS NULL');
+    const doc = DEMO_DOCS.find((d) => d.id === cdDoc) || DEMO_DOCS[1];
+    const nrVersao = isV2 ? 2 : 3;
+    const objects = [
+      {
+        CD_OBJETO: 1000 + doc.id,
+        NM_OBJETO: doc.name,
+        TP_OBJETO: 'DOC',
+        NR_VERSAO: nrVersao,
+      },
+    ];
+    if (doc.id === 9002) {
+      objects.push({
+        CD_OBJETO: 2000 + doc.id,
+        NM_OBJETO: `IMPRESSÃO ${doc.name}`,
+        TP_OBJETO: 'REL',
+        NR_VERSAO: nrVersao,
+      });
+    }
+    return objects;
+  }
+
   // 9. Document Metadata (Versions & Layouts)
   if (upperSql.includes('CODIGO_DOCUMENTO') && upperSql.includes('VALOR_VERSAO')) {
     const cdDoc = Number(getBindValue(binds, 'CD_DOCUMENTO')) || 9002;
@@ -1822,13 +1847,14 @@ export function executeDemoQuery(
 }
 
 /**
- * Generates deterministic V3 version comparison data for Sandbox/Demo mode,
+ * Generates deterministic V2/V3 version comparison data for Sandbox/Demo mode,
  * passing synthetic snapshots through the real computeVersionDiff engine.
  */
 export function buildDemoVersionCompare(
   docId: string,
   requestedBase?: number,
-  requestedTarget?: number
+  requestedTarget?: number,
+  engine: 'V2' | 'V3' = 'V3'
 ): VersionCompareResponse {
   const numericId = Number(docId);
   const doc =
@@ -1836,6 +1862,7 @@ export function buildDemoVersionCompare(
     DEMO_DOCS.find((d) => d.id === 9002) ||
     DEMO_DOCS[0];
 
+  const isV2 = engine === 'V2';
   const publishedVer = doc.version;
   const testVer = doc.version + 1;
   const historyVer = Math.max(1, doc.version - 1);
@@ -1847,9 +1874,9 @@ export function buildDemoVersionCompare(
       versionNumber: testVer,
       versionId: String(baseId + testVer),
       lifecycle: 'test',
-      label: getVersionLifecycleMeta('test', 'V3').label,
-      badgeLabel: getVersionLifecycleMeta('test', 'V3').badgeLabel,
-      tpVersao: 'TEST',
+      label: getVersionLifecycleMeta('test', engine).label,
+      badgeLabel: getVersionLifecycleMeta('test', engine).badgeLabel,
+      tpVersao: isV2 ? 'EDITABLE' : 'TEST',
       snPublicado: 0,
       fieldsCount: doc.fields.length + 1,
       rulesCount: doc.rules.length + 1,
@@ -1859,8 +1886,8 @@ export function buildDemoVersionCompare(
       versionNumber: publishedVer,
       versionId: String(baseId + publishedVer),
       lifecycle: 'published',
-      label: getVersionLifecycleMeta('published', 'V3').label,
-      badgeLabel: getVersionLifecycleMeta('published', 'V3').badgeLabel,
+      label: getVersionLifecycleMeta('published', engine).label,
+      badgeLabel: getVersionLifecycleMeta('published', engine).badgeLabel,
       tpVersao: 'PUBLISHED',
       snPublicado: 1,
       fieldsCount: doc.fields.length,
@@ -1871,8 +1898,8 @@ export function buildDemoVersionCompare(
       versionNumber: historyVer,
       versionId: String(baseId + historyVer),
       lifecycle: 'history',
-      label: getVersionLifecycleMeta('history', 'V3').label,
-      badgeLabel: getVersionLifecycleMeta('history', 'V3').badgeLabel,
+      label: getVersionLifecycleMeta('history', engine).label,
+      badgeLabel: getVersionLifecycleMeta('history', engine).badgeLabel,
       tpVersao: 'HISTORY',
       snPublicado: 0,
       fieldsCount: Math.max(1, doc.fields.length - 1),
@@ -1886,8 +1913,8 @@ export function buildDemoVersionCompare(
       versionNumber: olderHistoryVer,
       versionId: String(baseId + olderHistoryVer),
       lifecycle: 'history',
-      label: getVersionLifecycleMeta('history', 'V3').label,
-      badgeLabel: getVersionLifecycleMeta('history', 'V3').badgeLabel,
+      label: getVersionLifecycleMeta('history', engine).label,
+      badgeLabel: getVersionLifecycleMeta('history', engine).badgeLabel,
       tpVersao: 'HISTORY',
       snPublicado: 0,
       fieldsCount: Math.max(1, doc.fields.length - 2),
@@ -1954,12 +1981,25 @@ export function buildDemoVersionCompare(
       });
     }
 
+    const v2RuleTypeMap: Record<string, string> = {
+      ENABLE: 'HABILITAR',
+      DISABLE: 'DESABILITAR',
+      ANSWER: 'RESPONDER',
+      VALIDATE: 'VALIDAR',
+      REQUIRED: 'VALIDAR',
+      ON_CLOSE: 'AO_FINALIZAR',
+      ON_SAVE: 'AO_SALVAR',
+      RUN: 'RESPONDER',
+      VISIBLE: 'HABILITAR',
+      FILTER: 'FILTRAR',
+    };
+
     const baseRules: VersionRuleSnapshot[] = doc.rules.map((r, idx) => ({
       cdRegra: r.cdRegra + verNum * 10,
       numOrdem: verNum > publishedVer && idx === 0 ? r.numOrdem + 1 : r.numOrdem,
       dsRegra: r.dsRegra,
       ativa: verNum < publishedVer && idx === 1 ? 0 : r.ativa,
-      tipoRegra: r.tipoRegra,
+      tipoRegra: isV2 ? (v2RuleTypeMap[r.tipoRegra] || r.tipoRegra) : r.tipoRegra,
       dsAlerta:
         verNum < publishedVer && r.dsAlerta
           ? r.dsAlerta.replace('antes de assinar', 'antes de fechar')
@@ -1985,7 +2025,7 @@ export function buildDemoVersionCompare(
         numOrdem: baseRules.length + 1,
         dsRegra: 'SBX_REG_ALERTA_SEPSE_TESTE',
         ativa: 1,
-        tipoRegra: 'VALIDATE',
+        tipoRegra: isV2 ? 'VALIDAR' : 'VALIDATE',
         dsAlerta: 'Escore de sepse elevado: acionar protocolo imediato.',
         condicao: 'ESCORE_RISCO_SEPSE = "ALTO"',
         camposAfetados: 'ESCORE_RISCO_SEPSE, REGISTRO_CLINICO',
@@ -1994,6 +2034,11 @@ export function buildDemoVersionCompare(
         dsTipoLayout: 'Tela',
       });
     }
+
+    const fallbackRegistroTable = isV2
+      ? 'DBAMV.EDITOR_REGISTRO_CAMPO'
+      : 'EDITOR.EDITOR_REGISTRO_CAMPO';
+    const fallbackLobExpr = isV2 ? 'ERC.LO_VALOR' : 'ERC.LO_CONTEUDO';
 
     const sourceActions =
       doc.actions.length > 0
@@ -2004,7 +2049,7 @@ export function buildDemoVersionCompare(
               cdMetadado: doc.fields[0]?.cdMetadado ?? 99011,
               nomeCampo: doc.fields[0]?.name ?? 'Registro Clínico Principal',
               identificador: doc.fields[0]?.tag ?? 'REGISTRO_CLINICO',
-              script: `SELECT DBMS_LOB.SUBSTR(ERC.LO_VALOR, 4000, 1)\n  FROM DBAMV.PW_DOCUMENTO_CLINICO PDC\n  JOIN DBAMV.PW_EDITOR_CLINICO PEC ON PEC.CD_DOCUMENTO_CLINICO = PDC.CD_DOCUMENTO_CLINICO\n  JOIN EDITOR.EDITOR_REGISTRO_CAMPO ERC ON ERC.CD_REGISTRO = PEC.CD_EDITOR_REGISTRO\n WHERE PDC.CD_ATENDIMENTO = :CD_ATENDIMENTO\n   AND PEC.CD_DOCUMENTO = 9001`,
+              script: `SELECT DBMS_LOB.SUBSTR(${fallbackLobExpr}, 4000, 1)\n  FROM DBAMV.PW_DOCUMENTO_CLINICO PDC\n  JOIN DBAMV.PW_EDITOR_CLINICO PEC ON PEC.CD_DOCUMENTO_CLINICO = PDC.CD_DOCUMENTO_CLINICO\n  JOIN ${fallbackRegistroTable} ERC ON ERC.CD_REGISTRO = PEC.CD_EDITOR_REGISTRO\n WHERE PDC.CD_ATENDIMENTO = :CD_ATENDIMENTO\n   AND PEC.CD_DOCUMENTO = 9001`,
             },
           ];
 
@@ -2061,7 +2106,7 @@ export function buildDemoVersionCompare(
     docId: String(doc.id),
     docName: doc.name,
     docIdentifier: doc.identifier,
-    engine: 'V3',
+    engine,
     versions,
     baseVersion: baseSummary,
     targetVersion: targetSummary,
